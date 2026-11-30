@@ -1029,6 +1029,31 @@ public final class QueueStore: Sendable {
         }
     }
 
+    /// One session's latest event, whatever its age: `allKnownSessions` for a
+    /// single id, without that list's limit.
+    ///
+    /// The reply path looked its target up in `allKnownSessions()`, which is
+    /// the newest 500 sessions. On a machine with scheduled runs that is about
+    /// a week (measured 14 Sep: 502 sessions in a week, 460 of them cron jobs),
+    /// so a reply to an older agent found "no target" and kept the words in
+    /// the unsent log. That did not show while such an agent had no lamp. It
+    /// has one now (ruling 7, 30 Nov 2026), and a lit agent takes a reply at
+    /// any age.
+    public func knownSession(_ sessionId: String) throws -> WaitingSession? {
+        try dbQueue.read { db in
+            try WaitingSession.fetchOne(db, sql: """
+                SELECT l.sessionId, l.latestId, l.createdAtMs, l.cwd, l.tty,
+                       l.promptId, l.transcriptPath, l.lastAssistantMessage,
+                       l.notificationMatcher, l.summaryText, l.hookEvent, l.earlierThisTurn,
+                       cs.callsign, b.topic AS briefTopic
+                FROM latest_per_session l
+                LEFT JOIN session_callsign cs ON cs.sessionId = l.sessionId
+                LEFT JOIN brief b ON b.eventRowid = l.latestId
+                WHERE l.sessionId = ?
+                """, arguments: [sessionId])
+        }
+    }
+
     /// The session's most recent finished turn, regardless of cursors and
     /// regardless of what came after it.
     ///

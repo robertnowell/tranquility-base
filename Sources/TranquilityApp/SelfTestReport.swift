@@ -27,7 +27,8 @@ enum SelfTest {
         Permissions.log("selftest \(name): \(verdict) — \(fields)")
         if CommandLine.arguments.contains("--selftest-folders")
             || CommandLine.arguments.contains("--selftest-agent-names")
-            || CommandLine.arguments.contains("--selftest-start-answers") {
+            || CommandLine.arguments.contains("--selftest-start-answers")
+            || CommandLine.arguments.contains("--selftest-reply-start") {
             print("selftest \(name): \(verdict) — \(fields)")
         }
     }

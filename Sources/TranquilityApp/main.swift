@@ -1120,6 +1120,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // One-shot: a real reply to an agent with no process, end to end.
+        // It starts a process and spends a model turn, so it is run by hand
+        // on an agent made for the purpose. See `replyStartDrill`.
+        if let flag = CommandLine.arguments.firstIndex(of: "--selftest-reply-start"),
+           flag + 1 < CommandLine.arguments.count {
+            let id = CommandLine.arguments[flag + 1]
+            intakeTimer?.invalidate(); intakeTimer = nil
+            Task { @MainActor in
+                await self.replyStartDrill(sessionId: id)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+
         // One-shot: what the tap says for each answer of the one start
         // function, on a real panel, printed, exit. Safe beside the running
         // app: it starts no process, opens no terminal, writes no clipboard.

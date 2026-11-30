@@ -481,6 +481,25 @@ final class CoordinatorTests: XCTestCase {
 
     /// Typed on the card instead of spoken: the same door as a dictation,
     /// with what was heard in front of it, and it dispatches the same way.
+    /// A lit agent takes a reply at any age (ruling 7). The target was looked
+    /// up in the newest 500 sessions, which is about a week on a machine with
+    /// scheduled runs, so a reply to an older agent found no target.
+    func testAReplyFindsAnAgentOlderThanTheNewestFiveHundred() async throws {
+        let coordinator = try makeCoordinator()
+        try append(at: 1_000)
+        for index in 0..<520 {
+            try append(session: "newer-\(index)", at: 2_000 + Int64(index))
+        }
+        XCTAssertFalse(try store.allKnownSessions().contains { $0.sessionId == "sess-1" },
+                       "sanity: the agent is outside the list the reply used to search")
+        guard case .readyToSend(let utteranceId, _, _, let session) =
+            try await coordinator.submitTypedReply(text: "continue", to: "sess-1")
+        else { return XCTFail("a reply to an old agent found no target") }
+        XCTAssertEqual(session, "sess-1")
+        guard case .dispatched = try await coordinator.confirmAndSend(utteranceId: utteranceId)
+        else { return XCTFail("the confirmed reply did not dispatch") }
+    }
+
     func testATypedReplyRidesTheSameDoorAsADictation() async throws {
         let transport = RecordingTransport()
         let coordinator = try makeCoordinator(tmuxTransport: transport)

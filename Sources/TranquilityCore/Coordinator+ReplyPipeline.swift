@@ -153,8 +153,7 @@ extension Coordinator {
     ) async throws -> ReplyOutcome {
         let target: WaitingSession?
         if let sessionId {
-            target = try store.allKnownSessions()
-                .first { $0.sessionId == sessionId }
+            target = try store.knownSession(sessionId)
         } else {
             target = try replyTarget()
         }
@@ -246,7 +245,7 @@ extension Coordinator {
         if sessionId.hasPrefix("launch:") {
             try LaunchRecoveryStore.shared.update(sessionId) { $0.instruction = typed }
         }
-        guard let target = try store.allKnownSessions().first(where: { $0.sessionId == sessionId })
+        guard let target = try store.knownSession(sessionId)
         else {
             // The message dies here, and until 29 Sep it died without a trace:
             // the store's first record of a reply is made a few lines below, so
@@ -305,8 +304,7 @@ extension Coordinator {
         guard var utterance = try store.utterances(limit: 500).first(where: { $0.id == utteranceId }),
               let text = utterance.transcriptText,
               let sessionId = utterance.targetSessionId,
-              let target = try store.allKnownSessions()
-                  .first(where: { $0.sessionId == sessionId })
+              let target = try store.knownSession(sessionId)
         else {
             // A confirm with nowhere to go: whatever this utterance was
             // carrying goes back to the chips rather than riding a ghost.

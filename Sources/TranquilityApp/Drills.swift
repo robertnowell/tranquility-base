@@ -2863,6 +2863,87 @@ extension StatusHUD {
 /// The permission surfaces live on the app delegate, not the panel — the menu
 /// and the checklist are its windows, so this drill sits where its subjects do.
 extension AppDelegate {
+    /// A REAL reply to an agent that has no process, end to end, beside the
+    /// running app (ruling 7's first proof: every act works).
+    ///
+    ///   TranquilityApp --allow-second-instance --selftest-reply-start <id>
+    ///
+    /// It goes through the app's own coordinator: the typed-reply door, the
+    /// confirm, the one start function, the wait for the input box, and the
+    /// send into the pane. Then it waits for the agent's answer to arrive in
+    /// the store, which is the only proof that the words landed in a process
+    /// that could read them. Last, it files the agent away again.
+    ///
+    /// NOT in the deploy slate: it starts a process and spends a model turn.
+    /// Run it by hand on an agent made for the purpose.
+    func replyStartDrill(sessionId: String) async {
+        func hasProcess() async -> Bool {
+            await Task.detached {
+                ((ClaudeAgentsCLI().sessions() ?? [])
+                    + FileSessionOwnershipStore.shared.liveNonRegistrySessions())
+                    .contains { $0.sessionId == sessionId }
+            }.value
+        }
+        guard let coordinator, let store else {
+            SelfTest.report("replyStart", [("theAppHasACoordinator", false)])
+            return
+        }
+        let hadProcess = await hasProcess()
+        let before = (try? store.knownSession(sessionId))?.latestId
+        let began = Date()
+        var said = "nothing ran"
+        var delivered = false
+        do {
+            let pending = try await coordinator.submitTypedReply(
+                text: "This is a delivery test from Tranquility Base. "
+                    + "Reply with the one word: pong",
+                to: sessionId, provider: "drill")
+            if case .readyToSend(let utteranceId, _, _, _) = pending {
+                let outcome = try await coordinator.confirmAndSend(utteranceId: utteranceId)
+                switch outcome {
+                case .dispatched, .queued: delivered = true
+                default: break
+                }
+                said = "\(outcome)"
+            } else {
+                said = "\(pending)"
+            }
+        } catch {
+            said = "threw \(error)"
+        }
+        let sendSeconds = Date().timeIntervalSince(began)
+        // The answer: a newer Stop for this session, written by its hook and
+        // drained into the store by the running app.
+        var answered = false
+        let deadline = Date().addingTimeInterval(90)
+        while delivered, !answered, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if let now = try? store.knownSession(sessionId),
+               now.hookEvent == .stop, now.latestId > (before ?? 0) {
+                answered = true
+            }
+        }
+        let answerSeconds = Date().timeIntervalSince(began)
+        let hasNow = await hasProcess()
+        // File it away again: the turn dismissed, and the lamp off.
+        if let latest = try? store.knownSession(sessionId) {
+            try? coordinator.dismiss(sessionId: sessionId, through: latest.latestId)
+        }
+        LampSwitch.turnOff(sessionId)
+        Permissions.log("replyStart drill: \(sessionId.prefix(8)) \(said.prefix(160)); "
+            + "sent after \(String(format: "%.1f", sendSeconds))s, "
+            + "answered after \(String(format: "%.1f", answerSeconds))s")
+        print("replyStart: outcome \(said.prefix(200))")
+        print(String(format: "replyStart: sent after %.1f s, answered after %.1f s",
+                     sendSeconds, answerSeconds))
+        SelfTest.report("replyStart", [
+            ("theAgentHadNoProcess", !hadProcess),
+            ("theReplyWasDelivered", delivered),
+            ("theAgentAnswered", answered),
+            ("theAgentHasAProcessNow", hasNow),
+        ])
+    }
+
     /// What the tap says for each answer of the one start function.
     ///
     /// `AgentStart` decides whether a process starts, and unit tests hold it
