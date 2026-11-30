@@ -205,4 +205,95 @@ final class LiveGridProbe: XCTestCase {
         }
         XCTAssertTrue(after.allSatisfy { now.timeIntervalSince($0.lastActivity ?? now) <= SessionRow.openFor })
     }
+
+    /// Ruling 7, measured on this machine: the rows the grid draws now, beside
+    /// the rows it would draw straight after a restart of the Mac (the same
+    /// store and the same transcripts, and no process at all).
+    ///
+    /// Reads only. The first day is simulated in memory, exactly as the app
+    /// records it, so the probe shows the grid as it will be on release day.
+    func testARestartChangesNothing() throws {
+        let now = Date()
+        let store = try QueueStore()
+        // The owed turns of sessions a person started, as `Coordinator.waiting`
+        // picks them, WITHOUT its last filter: that one keeps only sessions
+        // with a process, which is the dependency this probe measures.
+        let owed = ((try? store.waitingSessions()) ?? [])
+            .filter { !SessionDiscovery.isHeadless(transcriptPath: $0.transcriptPath) }
+        let known = (try? store.allKnownSessions()) ?? []
+        let discovered = SessionDiscovery.discover(now: now, ttl: 0).sessions
+        let probe = ClaudeAgentsCLI().sessions()
+        let liveList = (probe ?? []) + FileSessionOwnershipStore.shared.liveNonRegistrySessions(
+            status: { _ in nil }, name: { _ in nil })
+        let live = Dictionary(liveList.map { ($0.sessionId, $0) }, uniquingKeysWith: { a, _ in a })
+        let boundaries = (try? store.latestTurnBoundaries()) ?? [:]
+        let recorded = (try? store.sessionsWithARecordedTurn()) ?? []
+
+        print("RULING7 owed turns: \(owed.count) from people's sessions, "
+            + "\(owed.filter { live[$0.sessionId] != nil }.count) of them with a process")
+        func inputs(live: [String: LiveSession], on: Set<String>, since: Date?,
+                    waiting: [WaitingSession])
+            -> GridAssembler.RowInputs {
+            GridAssembler.RowInputs(
+                waiting: waiting, known: known, discovered: discovered, liveById: live,
+                boundaries: boundaries, switchedOff: LampSwitch.load(), switchedOn: on,
+                evidence: { SessionActivity.evidence(transcriptPath: $0, boundary: $1, now: now) },
+                isHeadless: { SessionDiscovery.isHeadless(transcriptPath: $0) },
+                family: { SessionLineage.family(of: $0) },
+                supersedesWaiting: { _, _ in false }, isInFlight: { _ in false },
+                recordedTurns: recorded, livenessKnown: probe != nil, lampSince: since)
+        }
+        // The first day, as the app records it.
+        // What the app passes today: only the owed turns that have a process.
+        let withProcess = owed.filter { live[$0.sessionId] != nil }
+        let before = GridAssembler.rows(inputs(live: live, on: LampSwitch.loadOn(), since: nil,
+                                               waiting: withProcess)).rows
+        let on = LampSwitch.firstDay(rows: before, live: Set(live.keys), now: now)
+        print("RULING7 first day: \(on.count) of \(before.count) rows are on; "
+            + "the on file held \(LampSwitch.loadOn().count) ids; \(live.count) processes")
+
+        let running = GridAssembler.rows(inputs(live: live, on: on, since: now,
+                                                waiting: withProcess)).rows
+        // After a restart, with the filter as it is today: no process, so no
+        // owed turn reaches the grid at all.
+        let restarted = GridAssembler.rows(inputs(live: [:], on: on, since: now,
+                                                  waiting: [])).rows
+        func lit(_ rows: [SessionRow]) -> [SessionRow] { rows.filter { !$0.switchedOff } }
+        func line(_ r: SessionRow) -> String {
+            "\(SessionRow.shortId(r.id)) \(r.lamp) \(r.read) | \(r.aux.prefix(22)) | \(r.name.prefix(44))"
+        }
+        let a = lit(running), b = lit(restarted)
+        print("RULING7 lit now: \(a.count) of \(running.count) rows; "
+            + "lit after a restart: \(b.count) of \(restarted.count) rows")
+        let byId = Dictionary(b.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })
+        var same = 0, changed = 0, missing = 0
+        for row in a {
+            guard let after = byId[row.id] else {
+                missing += 1
+                print("RULING7 MISSING after restart: \(line(row))")
+                continue
+            }
+            if after == row { same += 1; continue }
+            changed += 1
+            var fields: [String] = []
+            if after.lamp != row.lamp { fields.append("lamp \(row.lamp)>\(after.lamp)") }
+            if after.read != row.read { fields.append("read \(row.read)>\(after.read)") }
+            if after.name != row.name { fields.append("name") }
+            if after.aux != row.aux { fields.append("aux") }
+            if after.detail != row.detail { fields.append("detail") }
+            if after.harness != row.harness {
+                fields.append("harness \(row.harness ?? "nil")>\(after.harness ?? "nil")")
+            }
+            if after.revivable != row.revivable { fields.append("revivable") }
+            if after.hasRecordedTurn != row.hasRecordedTurn { fields.append("recordedTurn") }
+            if after.lastActivity != row.lastActivity { fields.append("lastActivity") }
+            if after.fault != row.fault { fields.append("fault") }
+            print("RULING7 CHANGED \(line(row)) :: \(fields.joined(separator: ", "))")
+        }
+        let added = b.filter { row in !a.contains { $0.id == row.id } }
+        for row in added { print("RULING7 ADDED after restart: \(line(row))") }
+        print("RULING7 same \(same), changed \(changed), missing \(missing), added \(added.count)")
+        print("RULING7 order kept: \(a.map(\.id) == b.map(\.id))")
+        for row in a.prefix(26) { print("RULING7 row \(line(row))") }
+    }
 }
