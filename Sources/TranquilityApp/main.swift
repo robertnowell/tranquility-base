@@ -703,14 +703,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 attachments: .persistent(),
                 // A reply to an agent with no process starts the process
                 // first (ruled 11 Nov 2026), through the one start function
-                // every door uses (ruled 14 Nov; `AgentStart`). OFF unless
-                // switched on, and read on every reply, so the switch needs
-                // no relaunch:
-                //   defaults write <bundle id> startOnReply -bool YES
+                // every door uses (ruled 14 Nov; `AgentStart`).
+                //
+                // Always, since 30 Nov 2026. It sat behind a defaults key,
+                // off, while a row with no process was grey. Ruling 7 made
+                // that row keep its lamp, and a green row that cannot take a
+                // reply is the 14 Sep defect: 201 of 223 green rows had no
+                // process and no reply could land. The lamp is only true
+                // while this runs, so it has no switch.
                 startGone: { id in
-                    guard UserDefaults.standard.bool(forKey: "startOnReply") else {
-                        return .notGone("start on reply is switched off")
-                    }
                     // The moment a start begins, the panel says so: the same
                     // chip the tap shows. Without it the words leave and
                     // nothing changes until the agent is up.

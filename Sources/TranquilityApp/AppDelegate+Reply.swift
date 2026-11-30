@@ -284,6 +284,42 @@ extension AppDelegate {
     /// Called at mic-open and nowhere else. The send addresses what this
     /// returned; it never asks again. Re-deriving at send time is how the HTML
     /// button's reply reached the wrong session.
+    /// The process starts when the microphone opens (ruled 11 Nov 2026; the
+    /// fifth caller of the one start function, ruling 1).
+    ///
+    /// A start takes about 9 seconds (measured 30 Nov 2026: 8.7 s for one
+    /// Claude Code agent). A reply by voice takes about as long to speak, so
+    /// the process is usually up before the words are ready, and the reply
+    /// that follows finds it running. When it is not up yet, the reply joins
+    /// this start (`AgentStart.ensureRunningJoining`) and does not make a
+    /// second one.
+    ///
+    /// It shows nothing and says nothing: whether a process exists is not
+    /// the user's concern (ruling 7). A start that cannot happen is not
+    /// reported here either. The reply that follows asks again and owns the
+    /// card, so a refusal is said once, with the words kept.
+    ///
+    /// Off the main actor: the registry read and the start both block.
+    func startWhileYouSpeak(_ destination: ReplyDestination) {
+        guard case .session(let id) = destination else { return }
+        // A remote agent runs somewhere else. Nothing on this Mac to start.
+        guard agents?.snapshot.agent(id) == nil else { return }
+        Task.detached {
+            // The registry is read every tick and cached, and it already says
+            // most agents are running. Ask it before the start function,
+            // which walks the transcripts for a fresh answer.
+            if let live = ClaudeAgentsCLI().sessions(),
+               live.contains(where: { $0.sessionId == id }) { return }
+            let began = Date()
+            let outcome = AgentStart.ensureRunning(sessionId: id, unasked: true)
+            if case .running = outcome { return }
+            AgentStartRecord.record(outcome, via: .microphone, sessionId: id)
+            let ms = Int(Date().timeIntervalSince(began) * 1000)
+            Permissions.log("start: the microphone opened for \(id.prefix(8)): "
+                + "\(outcome.word) after \(ms)ms")
+        }
+    }
+
     func replyDestinationNow() -> ReplyDestination {
         ReplyRouting.destination(
             launch: pendingLaunch,
