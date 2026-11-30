@@ -1804,17 +1804,20 @@ extension StatusHUD {
     }
 
     /// The reboot, on the real panel. Every local process is gone, the
-    /// witness said so honestly, and the grid must draw the remembered
-    /// sessions greyed with revive on the lamp — not green, which is what it
-    /// drew for four hours on 10 Sep and twenty minutes on 16 Sep, when
-    /// "nobody is home" and "could not look" were one value. A cloud row in
-    /// the same repaint keeps its own provider's answer: the Mac rebooting
-    /// says nothing about an agent that does not run on it.
+    /// witness said so honestly, and the grid draws the remembered sessions
+    /// exactly as it drew them before: lit, in the same order, with a lamp
+    /// tap that turns the lamp off.
+    ///
+    /// RE-RULED 30 Nov 2026 (ruling 7: a restart of the Mac changes nothing).
+    /// This drill held the opposite from 16 Sep: an empty machine greyed
+    /// every local row and put revive on the lamp, because a green row with
+    /// no process could not take a reply (four hours on 10 Sep, twenty
+    /// minutes on 16 Sep). A reply starts the process now, so green is true
+    /// without one. A cloud row in the same repaint keeps its own provider's
+    /// answer, as it always did.
     func rebootGridDrill() {
-        // Dated, because the grid now asks when a row with no process last
-        // spoke (`SessionRow.stillOpen`, 11 Nov 2026): the newest comes
-        // first and a row quiet for a month is not drawn at all.
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let now = Date()
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         func owed(_ id: String, daysAgo: Int64 = 0) -> WaitingSession {
             var w = WaitingSession(sessionId: id, latestId: 1,
                                    createdAtMs: nowMs - daysAgo * 86_400_000, hookEvent: .stop)
@@ -1826,6 +1829,10 @@ extension StatusHUD {
         let lastMonth = "6d1a77e0-0000-4000-8000-00000000d0d2"
         let cloud = AgentSession.of("ses_drill_reboot_cloud", provider: "crobot",
                                     title: "Still in the cloud", state: .working)
+        // The first day was a week ago: the turn from last month is from
+        // before it, so its lamp starts off. Age turns no lamp off after
+        // that day; this is the one place a date still decides.
+        let firstDay = now.addingTimeInterval(-7 * 86_400)
         func assemble(livenessKnown: Bool) -> [SessionRow] {
             GridAssembler.rows(GridAssembler.RowInputs(
                 waiting: [owed(lastMonth, daysAgo: 30), owed(deadToo, daysAgo: 2), owed(dead)],
@@ -1834,7 +1841,8 @@ extension StatusHUD {
                 evidence: { _, _ in nil }, isHeadless: { _ in false }, family: { [$0] },
                 supersedesWaiting: { _, _ in false }, isInFlight: { _ in false },
                 recordedTurns: [dead, deadToo, lastMonth],
-                remote: .init(agents: [cloud]), livenessKnown: livenessKnown)).rows
+                remote: .init(agents: [cloud]), livenessKnown: livenessKnown,
+                lampSince: firstDay)).rows
         }
         let after = assemble(livenessKnown: true)
         let held = assemble(livenessKnown: false)
@@ -1844,28 +1852,30 @@ extension StatusHUD {
         // built, and the verb it fires is captured rather than performed.
         showIdle(rows: after)
         let built = waitingRows.arrangedSubviews.compactMap { $0 as? GridRowView }
-        var revived: [String] = []
-        let saved = onRevive
+        var revived: [String] = [], cleared: [String] = []
+        let savedRevive = onRevive, savedClear = onClearLamp
         onRevive = { id, _ in revived.append(id) }
+        onClearLamp = { cleared.append($0) }
         built.first { $0.identifier?.rawValue == dead }?.onLampTap?()
-        onRevive = saved
+        onRevive = savedRevive; onClearLamp = savedClear
         showIdle(rows: [])
 
         SelfTest.report("rebootGrid", [
-            ("emptyMachineGreysEveryLocalRow",
-             lamp(after, dead) == .unlit && lamp(after, deadToo) == .unlit),
-            ("andOffersReviveOnEach",
-             after.filter { $0.lamp == .unlit }.allSatisfy(\.revivable)),
+            ("anEmptyMachineKeepsEveryLamp",
+             lamp(after, dead) == .ready && lamp(after, deadToo) == .ready),
+            ("noRowAsksToBeRevived", after.allSatisfy { !$0.revivable }),
             ("theCloudRowIsUntouched", lamp(after, cloud.id) == .working),
-            ("aWitnessThatDidNotSpeakGreysNothing",
-             lamp(held, dead) == .ready && lamp(held, deadToo) == .ready),
-            ("everyRowStillOpenIsDrawn", built.count == after.count - 1),
+            // "Could not look" and "nobody is home" draw the same panel now.
+            ("aWitnessThatDidNotSpeakDrawsTheSameRows", held == after),
+            ("everyLitRowIsDrawn", built.count == after.filter { !$0.switchedOff }.count),
             ("theNewestComesFirst",
              built.compactMap { $0.identifier?.rawValue }.filter { $0 != cloud.id } == [dead, deadToo]),
-            ("aRowQuietForAMonthIsNotOnTheGrid",
-             !built.contains { $0.identifier?.rawValue == lastMonth }
+            ("aTurnFromBeforeTheFirstDayStartsOff",
+             after.first { $0.id == lastMonth }?.switchedOff == true
+                && !built.contains { $0.identifier?.rawValue == lastMonth }
                 && Self.pastAgents(after).contains { $0.id == lastMonth }),
-            ("theLampTapRevivesThatSession", revived == [dead]),
+            ("theLampTapTurnsTheLampOffAndRevivesNothing",
+             cleared == [dead] && revived.isEmpty),
         ])
     }
 
