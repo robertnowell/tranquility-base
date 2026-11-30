@@ -723,7 +723,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     AgentStartRecord.record(outcome, via: .reply, sessionId: id)
                     return outcome.forReply
-                })
+                },
+                // Which turns wait is the lamp's question, not the process's
+                // (ruling 7). Read on every call: two small files the grid
+                // already reads on every repaint.
+                lamps: { LampSwitch.lit() })
             // The mirror: every page and turn into the hub, while the panel
             // runs. Nil until this Mac is connected; nothing else changes.
             HubWindow.shared.log = { Permissions.log($0) }

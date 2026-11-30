@@ -67,6 +67,13 @@ public struct Coordinator: Sendable {
     /// has no place running unannounced inside a test's `dispatch()`. The
     /// app passes `AgentStart.forReply` behind its own off switch.
     public let startGone: (@Sendable (_ sessionId: String) -> AgentStart.ForReply)?
+    /// Which lamps are on (`LampSwitch.lit`), or nil when no first day is
+    /// recorded. With an answer, `waiting()` keeps the owed turns of agents
+    /// whose lamp is on and never asks whether a process exists (ruling 7,
+    /// 30 Nov 2026). Without one it keeps the rule it had: only agents with
+    /// a process. `nil` by default, so a test that does not ask gets the old
+    /// rule and reads no file of this machine.
+    public let lamps: (@Sendable () -> (on: Set<String>, since: Date)?)?
     /// How long the input box of a process started for a reply has to come
     /// up before the reply gives up. The wait for the process to register is
     /// the start function's alone (`AgentStart.registrationWait`).
@@ -130,6 +137,7 @@ public struct Coordinator: Sendable {
         replyWindow: TimeInterval = 15 * 60,
         readinessGrace: TimeInterval = 12,
         startGone: (@Sendable (_ sessionId: String) -> AgentStart.ForReply)? = nil,
+        lamps: (@Sendable () -> (on: Set<String>, since: Date)?)? = nil,
         startSettle: TimeInterval = 20,
         resumeTwin: @escaping @Sendable (_ sessionId: String, _ directory: String,
                                          _ harness: String) -> TmuxPaneAddress?
@@ -166,6 +174,7 @@ public struct Coordinator: Sendable {
         self.replyWindow = replyWindow
         self.readinessGrace = readinessGrace
         self.startGone = startGone
+        self.lamps = lamps
         self.startSettle = startSettle
         self.resumeTwin = resumeTwin
     }

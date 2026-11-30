@@ -160,7 +160,10 @@ final class CoordinatorTests: XCTestCase {
         // Empty by default, and never the real FileSessionOwnershipStore —
         // this file's tests must not read whatever this machine's own real
         // Codex sessions happen to have recorded.
-        ownership: any SessionOwnershipStore = StubOwnershipStore(records: [])
+        ownership: any SessionOwnershipStore = StubOwnershipStore(records: []),
+        // nil keeps the rule from before the first day: only agents with a
+        // process wait. The tests of ruling 7 pass the lamps.
+        lamps: (@Sendable () -> (on: Set<String>, since: Date)?)? = nil
     ) throws -> Coordinator {
         let registry = EnrolmentRegistry(url: tmpDir.appendingPathComponent("enrolled.json"))
         if enrolled { try registry.enrol(sessionId: "sess-1") }
@@ -183,6 +186,7 @@ final class CoordinatorTests: XCTestCase {
                 providers: [FixedTranscript(text: "yes go ahead")],
                 maxAttemptsPerProvider: 1, backoff: [0]),
             readinessGrace: readinessGrace,
+            lamps: lamps,
             resumeTwin: resumeTwin)
     }
 
@@ -365,6 +369,70 @@ final class CoordinatorTests: XCTestCase {
         let coordinator = try makeCoordinator(sessionLive: true)
         try appendWithTranscript(session: "human", entrypoint: nil, at: 1_000)
         XCTAssertTrue(try coordinator.waiting().map(\.sessionId).contains("human"))
+    }
+
+    // MARK: - The lamp decides which turns wait, not the process (ruling 7)
+
+    private let firstDay = Date(timeIntervalSince1970: 1_000)
+
+    /// The whole repair: an agent with no process still has its turn waiting
+    /// when its lamp is on. Measured 30 Nov 2026 on the real grid, 14 of 21
+    /// lit rows lost their unread or heard mark without this.
+    func testATurnWaitsWithNoProcessWhenItsLampIsOn() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: ["old"], since: since) })
+        try appendWithTranscript(session: "old", entrypoint: "cli", at: 500_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["old"])
+    }
+
+    /// A turn that arrived since the first day waits, with no entry in the on
+    /// file: a new message turns the lamp on by itself.
+    func testATurnSinceTheFirstDayWaitsWithNoProcess() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: [], since: since) })
+        try appendWithTranscript(session: "new", entrypoint: "cli", at: 2_000_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["new"])
+    }
+
+    /// The filter's other job, kept: an old turn of an agent whose lamp is
+    /// off does not wait, so no backlog is read aloud. With a process too,
+    /// because the process is not the question any more.
+    func testAnOldTurnOfAnAgentWithItsLampOffDoesNotWait() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: true, lamps: { (on: [], since: since) })
+        try appendWithTranscript(session: "old", entrypoint: "cli", at: 500_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), [])
+    }
+
+    /// Machine-driven runs stay out, lamp or not: `entrypoint` answers that,
+    /// and it never needed the process to.
+    func testAHeadlessRunDoesNotWaitWhateverItsLamp() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: ["cron"], since: since) })
+        try appendWithTranscript(session: "cron", entrypoint: "sdk-cli", at: 2_000_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), [])
+    }
+
+    /// A probe that cannot answer changes nothing on this path. It used to
+    /// return the store's whole set, unfiltered.
+    func testAFailedProbeDoesNotChangeWhatWaitsUnderTheLampRule() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            agents: FailingAgents(), lamps: { (on: ["old"], since: since) })
+        try appendWithTranscript(session: "old", entrypoint: "cli", at: 500_000)
+        try appendWithTranscript(session: "human", entrypoint: "cli", at: 600_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["old"])
+    }
+
+    /// Before the first day is recorded the rule is the one it was.
+    func testWithNoFirstDayOnlyAnAgentWithAProcessWaits() throws {
+        let coordinator = try makeCoordinator(sessionLive: false, lamps: { nil })
+        try appendWithTranscript(session: "old", entrypoint: "cli", at: 500_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), [])
     }
 
     // MARK: - Codex liveness (26 Aug) — `agents` never carries one, ever

@@ -59,6 +59,10 @@ public extension GridAssembler {
         /// moment, and off before it. Nil means no first day is recorded, and
         /// then only the switch files turn a lamp off.
         public var lampSince: Date?
+        /// When each session's process was last seen idle while its file said
+        /// a turn was open (`TurnWitness.load`). Read only for a session with
+        /// no process to ask.
+        public var seenIdle: [String: Date]
         /// Reads a transcript. A closure because it touches the filesystem, and
         /// a test that had to lay down real transcripts to assert a lamp would
         /// be testing the filesystem.
@@ -143,7 +147,8 @@ public extension GridAssembler {
             recordedTurns: Set<String>,
             remote: RemoteAgents = RemoteAgents(),
             livenessKnown: Bool = true,
-            lampSince: Date? = nil
+            lampSince: Date? = nil,
+            seenIdle: [String: Date] = [:]
         ) {
             self.waiting = waiting
             self.known = known
@@ -154,6 +159,7 @@ public extension GridAssembler {
             self.switchedOff = switchedOff
             self.switchedOn = switchedOn
             self.lampSince = lampSince
+            self.seenIdle = seenIdle
             self.evidence = evidence
             self.isHeadless = isHeadless
             self.family = family
@@ -181,6 +187,11 @@ public extension GridAssembler {
         /// Which harness each live row is, recorded so the card can ask the
         /// same question the rows answered and get the same answer.
         public var harnessById: [String: String]
+        /// Sessions whose process was seen idle on this read while their file
+        /// said a turn was open, and for which that is not written down yet.
+        /// The app records the moment (`TurnWitness.record`), so the fact
+        /// outlives the process.
+        public var sawIdle: [String] = []
     }
 
     /// The lamp a bucket draws. Three of them, and there is no fourth.
@@ -325,6 +336,17 @@ public extension GridAssembler {
         // works now, and only a process can. `absent` is the registry having
         // ANSWERED that nobody is there, never its silence (10 and 16 Sep).
         let livenessKnown = input.livenessKnown
+        let discoveredById = Dictionary(
+            input.discovered.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        // The harness of a session, with a process or without. The process
+        // names it; with none, the scan does, and then the transcript's own
+        // location. One answer for every band, so a row's harness does not
+        // change when its process ends.
+        func harness(of sessionId: String, transcriptPath: String?) -> String? {
+            input.liveById[sessionId]?.harness ?? discoveredById[sessionId]?.harness
+                ?? GridAssembler.harness(fromTranscript: transcriptPath)
+        }
+        var sawIdle: [String] = []
         var rows = input.waiting
             .filter { !providerOwned.contains($0.sessionId) }
             .map { (event: WaitingSession) -> SessionRow in
@@ -347,9 +369,22 @@ public extension GridAssembler {
             // terminal.
             let blocked = GridAssembler.blockedOnYou(input.liveById[event.sessionId],
                                                      resumed: resumed)
-            // No process: the turn is still owed and still on the row. It
-            // cannot be blue, and it is not grey.
-            let absent = livenessKnown && input.liveById[event.sessionId] == nil
+            // The turn after the owed one: the file moved on (a reply typed
+            // in the terminal) and that turn is open. With a process it is
+            // blue. With none, or under a process that came up later, it is
+            // a stopped turn, amber, by the same arbiter and in the same
+            // words as every other band (ruling 4). It was green here under a
+            // resumed process until 30 Nov 2026 ("you still owe it an
+            // answer"). Amber says the same thing and says why.
+            let live = input.liveById[event.sessionId]
+            let rowHarness = harness(of: event.sessionId, transcriptPath: event.transcriptPath)
+            let open = GridAssembler.verdict(
+                for: evidence, sessionId: event.sessionId, live: live,
+                boundary: input.boundaries[event.sessionId], isInFlight: false,
+                harness: rowHarness, livenessKnown: livenessKnown,
+                seenIdleAt: input.seenIdle[event.sessionId])
+            let stopped = open.witness == .restart ? open : nil
+            let fileWorking = evidence?.activity == .working && open.state == .working
             // Green says "you have not answered this". While a reply to this
             // very turn is in flight that is the most misleading thing the grid
             // can say — the cursor does not advance until the send confirms, so
@@ -364,10 +399,10 @@ public extension GridAssembler {
                 // every band so a row means the same thing wherever it sits. A
                 // blocked row spends the column on its reason, like every other
                 // amber row on the panel.
-                aux: blocked?.reason ?? SessionRow.shortId(event.sessionId),
-                lamp: blocked?.lamp
+                aux: blocked?.reason ?? stopped?.because ?? SessionRow.shortId(event.sessionId),
+                lamp: blocked?.lamp ?? stopped?.lamp
                     ?? (!resumed
-                        && ((!absent && evidence?.activity == .working)
+                        && (fileWorking
                             || input.supersedesWaiting(event.sessionId, event.latestId))
                         ? .working : .ready),
                 // This band is the only one with a real read state: these rows
@@ -377,8 +412,8 @@ public extension GridAssembler {
                 read: event.heard ? .opened : .unread,
                 // The hover carries the whole sentence, as it does on every
                 // other amber row — the column can only hold a clause.
-                detail: blocked?.detail,
-                harness: input.liveById[event.sessionId]?.harness,
+                detail: blocked?.detail ?? stopped?.detail,
+                harness: rowHarness,
                 // True by construction here (a waiting turn IS a Stop), and
                 // stated from the same set as every other band so the
                 // routing fact never depends on which band drew the row.
@@ -389,7 +424,8 @@ public extension GridAssembler {
                 // conversation (15 Sep: Remote Control's `bridge-session`
                 // lines put a sixteen-hour-old green row second on the panel).
                 lastActivity: evidence?.observedAt
-                    ?? Date(timeIntervalSince1970: Double(event.createdAtMs) / 1000))
+                    ?? Date(timeIntervalSince1970: Double(event.createdAtMs) / 1000),
+                fault: blocked == nil ? stopped.flatMap(GridAssembler.amber(verdict:)) : nil)
         }
 
         // BAND 2: sessions the store knows, with nothing waiting.
@@ -412,8 +448,6 @@ public extension GridAssembler {
         // which is the exact husk this fix removes, reappearing one band later.
         var placed = Set(input.waiting.map(\.sessionId)
             .filter { !providerOwned.contains($0) })
-        let discoveredById = Dictionary(
-            input.discovered.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
         for stored in input.known
         where !placed.contains(stored.sessionId) && !providerOwned.contains(stored.sessionId) {
             let live = input.liveById[stored.sessionId]
@@ -440,18 +474,25 @@ public extension GridAssembler {
             // is nothing to read and nothing to start.
             guard live != nil || evidence != nil else { continue }
             placed.insert(stored.sessionId)
-            let harness = live?.harness ?? discoveredById[stored.sessionId]?.harness
-                ?? GridAssembler.harness(fromTranscript: stored.transcriptPath)
+            let harness = harness(of: stored.sessionId, transcriptPath: stored.transcriptPath)
             let storedLamp = GridAssembler.verdict(
                 for: evidence, sessionId: stored.sessionId, live: live,
                 boundary: input.boundaries[stored.sessionId],
                 isInFlight: input.isInFlight(stored.sessionId),
-                harness: harness, livenessKnown: livenessKnown)
+                harness: harness, livenessKnown: livenessKnown,
+                seenIdleAt: input.seenIdle[stored.sessionId])
+            if GridAssembler.sawTheTurnOver(
+                evidence: evidence, live: live, boundary: input.boundaries[stored.sessionId],
+                seenIdleAt: input.seenIdle[stored.sessionId]) {
+                sawIdle.append(stored.sessionId)
+            }
             rows.append(SessionRow(
                 id: stored.sessionId,
                 name: GridAssembler.tabDisplayName(for: stored, live: live),
                 aux: storedLamp.because ?? SessionRow.shortId(stored.sessionId),
-                lamp: storedLamp.lamp, detail: storedLamp.detail, harness: harness,
+                lamp: storedLamp.lamp,
+                detail: storedLamp.detail ?? GridAssembler.harnessNote(harness),
+                harness: harness,
                 // The band an answered session lands in: its turn is no
                 // longer waiting, but it was spoken and the card can read it.
                 hasRecordedTurn: input.recordedTurns.contains(stored.sessionId),
@@ -464,7 +505,10 @@ public extension GridAssembler {
         // by, so they close the live half of the grid.
         for live in input.liveById.values
         where !placed.contains(live.sessionId) && !providerOwned.contains(live.sessionId) {
-            let path = live.cwd.map {
+            // The scan's own path first: it is the file band 4 will read once
+            // the process has ended, and for Codex the derived path below is
+            // not a rollout at all.
+            let path = discoveredById[live.sessionId]?.transcriptPath ?? live.cwd.map {
                 TranscriptTitles.defaultPath(cwd: $0, sessionId: live.sessionId)
             }
             // A session with no stored events has no recorded transcript path,
@@ -477,15 +521,33 @@ public extension GridAssembler {
             let liveLamp = GridAssembler.verdict(
                 for: evidence, sessionId: live.sessionId, live: live,
                 boundary: input.boundaries[live.sessionId],
-                isInFlight: input.isInFlight(live.sessionId))
+                isInFlight: input.isInFlight(live.sessionId),
+                seenIdleAt: input.seenIdle[live.sessionId])
+            if GridAssembler.sawTheTurnOver(
+                evidence: evidence, live: live, boundary: input.boundaries[live.sessionId],
+                seenIdleAt: input.seenIdle[live.sessionId]) {
+                sawIdle.append(live.sessionId)
+            }
+            // The same row band 4 draws for this transcript once its process
+            // has ended (ruling 7): the scan's title, and the conversation's
+            // clock before the process's.
+            let onDisk = discoveredById[live.sessionId]
             rows.append(SessionRow(
                 id: live.sessionId,
-                name: GridAssembler.tabDisplayName(live: live, callsign: nil),
+                name: onDisk.map {
+                    GridAssembler.tabDisplayName(
+                        discovered: $0.title ?? live.name, sessionId: live.sessionId,
+                        callsign: input.closedCallsigns[live.sessionId], cwd: $0.cwd)
+                } ?? GridAssembler.tabDisplayName(live: live, callsign: nil),
                 aux: liveLamp.because ?? SessionRow.shortId(live.sessionId),
-                lamp: liveLamp.lamp, detail: liveLamp.detail, harness: live.harness,
+                lamp: liveLamp.lamp,
+                detail: liveLamp.detail ?? GridAssembler.harnessNote(live.harness),
+                harness: live.harness,
                 hasRecordedTurn: input.recordedTurns.contains(live.sessionId),
-                // The conversation's clock, then the process start; never the file's.
-                lastActivity: evidence?.observedAt ?? live.startedAtDate,
+                // The conversation's clock, then the scan's, then the process
+                // start; never the file's.
+                lastActivity: evidence?.observedAt ?? onDisk?.lastActivityAt
+                    ?? live.startedAtDate,
                 fault: GridAssembler.amber(verdict: liveLamp)))
         }
 
@@ -514,11 +576,20 @@ public extension GridAssembler {
                 .contains(where: { $0 != found.sessionId && placed.contains($0) }) {
                 continue
             }
-            let foundLamp = SessionVerdict.resolve(
-                process: SessionVerdict.testimony(
-                    of: nil, harness: found.harness, known: livenessKnown),
-                file: found.activity.map { Testimony.says($0) } ?? .silent,
-                isInFlight: input.isInFlight(found.sessionId))
+            // The transcript read now, as the bands above read it, so the
+            // row is the one they drew while the process lived. The scan's
+            // own reading stands in when the file cannot be read.
+            let evidence = input.evidence(found.transcriptPath, input.boundaries[found.sessionId])
+                ?? found.activity.map {
+                    SessionActivity.Evidence(activity: $0, observedAt: found.lastActivityAt,
+                                             modifiedAt: nil)
+                }
+            let foundLamp = GridAssembler.verdict(
+                for: evidence, sessionId: found.sessionId, live: nil,
+                boundary: input.boundaries[found.sessionId],
+                isInFlight: input.isInFlight(found.sessionId),
+                harness: found.harness, livenessKnown: livenessKnown,
+                seenIdleAt: input.seenIdle[found.sessionId])
             rows.append(SessionRow(
                 id: found.sessionId,
                 name: GridAssembler.tabDisplayName(
@@ -526,19 +597,18 @@ public extension GridAssembler {
                     callsign: input.closedCallsigns[found.sessionId], cwd: found.cwd),
                 // Same precedence as the bands above: a session that stopped
                 // on an error says why, and otherwise the column carries the id.
-                aux: foundLamp.because ?? found.activity?.shortReason
-                    ?? SessionRow.shortId(found.sessionId),
+                // The verdict's own words and no others: the scan's reading of
+                // the file is one of its witnesses, already weighed.
+                aux: foundLamp.because ?? SessionRow.shortId(found.sessionId),
                 lamp: foundLamp.lamp,
-                revivable: found.revivable,
                 // The harness names itself in the hover when it is not the
                 // default one, matching this app's rule that explanatory text
                 // lives in a tooltip rather than inline. Codex used to get a
                 // whole second band for this line.
-                detail: foundLamp.detail ?? found.activity?.fullReason
-                    ?? (found.harness == CodexAdapter().id ? "Codex session" : nil),
+                detail: foundLamp.detail ?? GridAssembler.harnessNote(found.harness),
                 harness: found.harness,
                 hasRecordedTurn: input.recordedTurns.contains(found.sessionId),
-                lastActivity: found.lastActivityAt,
+                lastActivity: evidence?.observedAt ?? found.lastActivityAt,
                 fault: GridAssembler.amber(verdict: foundLamp)))
         }
 
@@ -652,6 +722,6 @@ public extension GridAssembler {
         // the recency order the bands above spent this whole function
         // establishing.
         return RowVerdict(rows: SessionRow.quietRowsLast(rows),
-                          clearSwitches: clear, harnessById: harnessById)
+                          clearSwitches: clear, harnessById: harnessById, sawIdle: sawIdle)
     }
 }

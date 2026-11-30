@@ -118,17 +118,35 @@ public enum GridAssembler {
     public static func verdict(
         for evidence: SessionActivity.Evidence?, sessionId: String,
         live: LiveSession?, boundary: SessionActivity.TurnBoundary? = nil,
-        isInFlight: Bool, harness: String? = nil, livenessKnown: Bool = false
+        isInFlight: Bool, harness: String? = nil, livenessKnown: Bool = false,
+        seenIdleAt: Date? = nil
     ) -> Verdict {
-        let resumed = AgentRestart.resumed(
-            startedAt: live?.startedAtDate,
-            lastWord: AgentRestart.lastWord(observedAt: evidence?.observedAt,
-                                            boundary: boundary))
+        let lastWord = AgentRestart.lastWord(observedAt: evidence?.observedAt,
+                                             boundary: boundary)
+        let resumed = AgentRestart.resumed(startedAt: live?.startedAtDate, lastWord: lastWord)
         return SessionVerdict.resolve(
             process: SessionVerdict.testimony(of: live, harness: harness, resumed: resumed,
                                               known: livenessKnown),
             file: evidence.map { Testimony.says($0.activity) } ?? .silent,
-            resumed: resumed, isInFlight: isInFlight)
+            resumed: resumed, isInFlight: isInFlight,
+            turnWasOver: TurnWitness.turnWasOver(seenIdleAt: seenIdleAt, lastWord: lastWord))
+    }
+
+    /// Whether this read is the disagreement `TurnWitness` exists to keep:
+    /// the file says a turn is open, the process says it is idle, and that
+    /// has not been written down since the file's last word.
+    public static func sawTheTurnOver(
+        evidence: SessionActivity.Evidence?, live: LiveSession?,
+        boundary: SessionActivity.TurnBoundary?, seenIdleAt: Date?
+    ) -> Bool {
+        guard live?.status == "idle", AgentRestart.stopped(for: evidence?.activity) != nil
+        else { return false }
+        let lastWord = AgentRestart.lastWord(observedAt: evidence?.observedAt, boundary: boundary)
+        // A process that came up after the last word is a different process:
+        // its idleness says nothing about the turn the file describes.
+        guard !AgentRestart.resumed(startedAt: live?.startedAtDate, lastWord: lastWord)
+        else { return false }
+        return !TurnWitness.turnWasOver(seenIdleAt: seenIdleAt, lastWord: lastWord)
     }
 
     /// What an amber verdict is for the failure stream, or nil when it is
@@ -161,6 +179,14 @@ public enum GridAssembler {
         if path.contains("/.codex/") { return CodexAdapter().id }
         if path.contains("/.claude/") { return ClaudeCodeAdapter().id }
         return nil
+    }
+
+    /// The harness names itself in the hover when it is not the default one,
+    /// matching this app's rule that explanatory text lives in a tooltip. On
+    /// every band since 30 Nov 2026, so the hover does not change when the
+    /// process ends. Codex used to get a whole second band for this line.
+    public static func harnessNote(_ harness: String?) -> String? {
+        harness == CodexAdapter().id ? "Codex session" : nil
     }
 
     /// The tab's string for a session, or nil while it has none: the

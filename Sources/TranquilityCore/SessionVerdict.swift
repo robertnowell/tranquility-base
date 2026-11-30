@@ -191,11 +191,14 @@ public enum SessionVerdict {
     ///   - resumed: this process is newer than the words in the file, so the two
     ///     are describing different processes (`AgentRestart`).
     ///   - isInFlight: a reply is on its way. A fact about us.
+    ///   - turnWasOver: the process was seen idle after the file's last word
+    ///     (`TurnWitness`). Read only when no process can say so itself.
     public static func resolve(
         process: Testimony<ProcessSays>,
         file: Testimony<SessionActivity>,
         resumed: Bool = false,
-        isInFlight: Bool = false
+        isInFlight: Bool = false,
+        turnWasOver: Bool = false
     ) -> Verdict {
         // 1. The process says it is holding for a human. Above everything: this
         //    is a process watched from outside saying it cannot go on alone, and
@@ -219,6 +222,13 @@ public enum SessionVerdict {
         let ended = process.observed == .absent
             || (resumed && process.observed != .busy)
         if ended, let said = AgentRestart.stopped(for: file.observed) {
+            // Unless the process that wrote the file was SEEN idle after its
+            // last word (`TurnWitness`). Then the turn was over in a shape
+            // the file cannot express (18 Aug: "in both of these cases, the
+            // agent did return"), the row was green while the process lived,
+            // and it is green now. Without this memory a restart turned such
+            // a row amber: measured 30 Nov 2026, 1 of 21 lit rows.
+            if turnWasOver { return Verdict(state: .quiet, witness: .process) }
             return Verdict(state: .blocked, witness: .restart,
                            because: said.short, detail: said.full)
         }

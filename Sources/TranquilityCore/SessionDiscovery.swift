@@ -341,6 +341,15 @@ public enum SessionDiscovery {
         private var held: (result: Result, at: Date)?
         func get() -> (result: Result, at: Date)? { lock.lock(); defer { lock.unlock() }; return held }
         func put(_ result: Result, at: Date) { lock.lock(); held = (result, at); lock.unlock() }
+        /// One background walk at a time, as `ScanCache` keeps for the scan.
+        private var walking = false
+        func beginWalk() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard !walking else { return false }
+            walking = true
+            return true
+        }
+        func endWalk() { lock.lock(); walking = false; lock.unlock() }
     }
     private static let archive = ArchiveHold()
 
@@ -371,6 +380,39 @@ public enum SessionDiscovery {
                            temporaryRoots: temporaryRoots)
         archive.put(scanned, at: now)
         return join(scanned, live: live)
+    }
+
+    /// The lit agents the 30-day scan does not hold, for a caller that must
+    /// not block (ruling 7, 30 Nov 2026).
+    ///
+    /// No lamp turns off by itself, so an agent whose lamp is on stays on the
+    /// grid however long ago it last spoke. The grid's scan covers 30 days,
+    /// and until that day an older agent had a row only while it had a
+    /// process: measured on the real grid, 3 of 21 lit rows would leave it
+    /// after a restart of the Mac. This reads them from the archive walk.
+    ///
+    /// `lit` is asked of every session in the walk, in memory. The walk
+    /// itself is what costs (the head of every log on disk), so it never runs
+    /// here: when there is none, or it has aged past `ttl`, one starts in the
+    /// background and the answer is what is already in hand. Empty until the
+    /// first walk lands, which is the same beat the 30-day scan has.
+    public static func archivedIfWalked(
+        where lit: (Session) -> Bool,
+        now: Date = Date(),
+        live: ClaudeAgentsReading = ClaudeAgentsCLI(),
+        ttl: TimeInterval = 600
+    ) -> [Session] {
+        let held = archive.get()
+        if held.map({ now.timeIntervalSince($0.at) >= ttl }) ?? true, archive.beginWalk() {
+            Task.detached(priority: .utility) {
+                _ = discoverArchive(ttl: 0)
+                archive.endWalk()
+            }
+        }
+        guard let held else { return [] }
+        var some = Result()
+        some.sessions = held.result.sessions.filter(lit)
+        return some.sessions.isEmpty ? [] : join(some, live: live).sessions
     }
 
     /// One session from the last archive walk, with its liveness joined now.

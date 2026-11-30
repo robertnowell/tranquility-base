@@ -184,14 +184,31 @@ extension AppDelegate {
         // it, and each call is a registry read, a view query and a sweep.
         let waiting = (try? coordinator.waiting()) ?? []
         let scanned = SessionDiscovery.discoverIfScanned()?.sessions
+        let switchedOff = LampSwitch.load()
+        let switchedOn = LampSwitch.loadOn()
+        let lampSince = LampSwitch.since()
+        // THE LIT AGENTS THE 30-DAY SCAN DOES NOT HOLD (ruling 7). A lamp
+        // stays on however long ago its agent spoke, so the row has to come
+        // from somewhere when the scan has let it go and no process stands
+        // behind it: the archive walk, filtered in memory to the lamps that
+        // are on. Nothing before the first day, because then age still
+        // decides and the scan is the whole population.
+        var older: [SessionDiscovery.Session] = []
+        if let lampSince, let scanned {
+            let have = Set(scanned.map(\.sessionId))
+            older = SessionDiscovery.archivedIfWalked(where: { found in
+                !have.contains(found.sessionId) && !switchedOff.contains(found.sessionId)
+                    && (switchedOn.contains(found.sessionId) || found.lastActivityAt >= lampSince)
+            })
+        }
         var inputs = GridAssembler.RowInputs(
             waiting: waiting,
             known: known,
-            discovered: scanned ?? [],
+            discovered: (scanned ?? []) + older,
             liveById: liveById,
             boundaries: boundaries,
-            switchedOff: LampSwitch.load(),
-            switchedOn: LampSwitch.loadOn(),
+            switchedOff: switchedOff,
+            switchedOn: switchedOn,
             evidence: { SessionActivity.evidence(transcriptPath: $0, boundary: $1) },
             isHeadless: { SessionDiscovery.isHeadless(transcriptPath: $0) },
             family: { SessionLineage.family(of: $0) },
@@ -202,7 +219,8 @@ extension AppDelegate {
             remote: remoteAgents(waiting: waiting),
             // nil is "could not read the registry"; [] is "nobody is home".
             livenessKnown: probe != nil,
-            lampSince: LampSwitch.since())
+            lampSince: lampSince,
+            seenIdle: TurnWitness.load())
 
         // THE FIRST DAY (ruling 7, 30 Nov 2026). Age and the end of a process
         // no longer turn a lamp off, so the first repaint under that rule
@@ -231,6 +249,13 @@ extension AppDelegate {
         // filed lamp is CLEARED, not merely overridden, when a turn arrives, or
         // the row would quietly drop off the grid again as soon as the user
         // read it.
+        // A process that says its turn is over, where the file cannot: the
+        // moment is written down so the row is still green after the
+        // process is gone (`TurnWitness`). Not from a second instance.
+        if !verdict.sawIdle.isEmpty,
+           !CommandLine.arguments.contains("--allow-second-instance") {
+            TurnWitness.record(verdict.sawIdle, at: now)
+        }
         for id in verdict.clearSwitches {
             LampSwitch.turnOn(id)
             Permissions.log("lamp: \(id.prefix(8)) is waiting — switch cleared")

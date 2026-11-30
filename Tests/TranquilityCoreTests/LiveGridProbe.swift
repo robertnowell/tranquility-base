@@ -231,8 +231,11 @@ final class LiveGridProbe: XCTestCase {
 
         print("RULING7 owed turns: \(owed.count) from people's sessions, "
             + "\(owed.filter { live[$0.sessionId] != nil }.count) of them with a process")
+        // What the app would have written down by now: the sessions whose
+        // process says idle while the file says a turn is open.
+        var seenIdle = TurnWitness.load()
         func inputs(live: [String: LiveSession], on: Set<String>, since: Date?,
-                    waiting: [WaitingSession])
+                    waiting: [WaitingSession], discovered: [SessionDiscovery.Session])
             -> GridAssembler.RowInputs {
             GridAssembler.RowInputs(
                 waiting: waiting, known: known, discovered: discovered, liveById: live,
@@ -241,23 +244,54 @@ final class LiveGridProbe: XCTestCase {
                 isHeadless: { SessionDiscovery.isHeadless(transcriptPath: $0) },
                 family: { SessionLineage.family(of: $0) },
                 supersedesWaiting: { _, _ in false }, isInFlight: { _ in false },
-                recordedTurns: recorded, livenessKnown: probe != nil, lampSince: since)
+                recordedTurns: recorded, livenessKnown: probe != nil, lampSince: since,
+                seenIdle: seenIdle)
         }
-        // The first day, as the app records it.
-        // What the app passes today: only the owed turns that have a process.
+        // The first day, as the app records it: before it, only the owed
+        // turns of agents with a process reach the grid.
         let withProcess = owed.filter { live[$0.sessionId] != nil }
         let before = GridAssembler.rows(inputs(live: live, on: LampSwitch.loadOn(), since: nil,
-                                               waiting: withProcess)).rows
+                                               waiting: withProcess, discovered: discovered)).rows
         let on = LampSwitch.firstDay(rows: before, live: Set(live.keys), now: now)
         print("RULING7 first day: \(on.count) of \(before.count) rows are on; "
             + "the on file held \(LampSwitch.loadOn().count) ids; \(live.count) processes")
 
+        // From the first day on, as the app builds its inputs. The owed turns
+        // follow the lamp (`Coordinator.waiting`), and the lit agents the
+        // 30-day scan does not hold come from the archive walk.
+        let off = LampSwitch.load()
+        let owedLit = owed.filter {
+            on.contains($0.sessionId)
+                || Date(timeIntervalSince1970: Double($0.createdAtMs) / 1000) >= now
+        }
+        _ = SessionDiscovery.discoverArchive(now: now, ttl: 0)
+        let have = Set(discovered.map(\.sessionId))
+        let older = SessionDiscovery.archivedIfWalked(where: { found in
+            !have.contains(found.sessionId) && !off.contains(found.sessionId)
+                && (on.contains(found.sessionId) || found.lastActivityAt >= now)
+        }, now: now)
+        print("RULING7 owed turns of lit agents: \(owedLit.count); "
+            + "lit agents older than the scan: \(older.count)")
+        let all = discovered + older
+        // After a restart the registry answers "nobody", so every Claude Code
+        // transcript joins as gone. Codex has no registry and stays as it is.
+        let afterRestart = all.map { found -> SessionDiscovery.Session in
+            guard found.harness == ClaudeCodeAdapter().id else { return found }
+            return SessionDiscovery.Session(
+                sessionId: found.sessionId, cwd: found.cwd, transcriptPath: found.transcriptPath,
+                title: found.title, lastActivityAt: found.lastActivityAt,
+                answered: found.answered, activity: found.activity, liveness: .gone,
+                revivable: SessionDiscovery.landingDirectory(for: found.cwd) != nil,
+                harness: found.harness)
+        }
+        let first = GridAssembler.rows(inputs(live: live, on: on, since: now,
+                                              waiting: owedLit, discovered: all))
+        for id in first.sawIdle { seenIdle[id] = now }
+        print("RULING7 seen idle with an open turn in the file: \(first.sawIdle.count)")
         let running = GridAssembler.rows(inputs(live: live, on: on, since: now,
-                                                waiting: withProcess)).rows
-        // After a restart, with the filter as it is today: no process, so no
-        // owed turn reaches the grid at all.
+                                                waiting: owedLit, discovered: all)).rows
         let restarted = GridAssembler.rows(inputs(live: [:], on: on, since: now,
-                                                  waiting: [])).rows
+                                                  waiting: owedLit, discovered: afterRestart)).rows
         func lit(_ rows: [SessionRow]) -> [SessionRow] { rows.filter { !$0.switchedOff } }
         func line(_ r: SessionRow) -> String {
             "\(SessionRow.shortId(r.id)) \(r.lamp) \(r.read) | \(r.aux.prefix(22)) | \(r.name.prefix(44))"

@@ -96,6 +96,18 @@ public enum LampSwitch {
         PrivateStorage.protect(url)
     }
 
+    /// The lamps that are on, for a reader that has no rows: the on file and
+    /// the first day. Nil until the first day is recorded.
+    ///
+    /// The grid has rows and applies the whole rule (`GridAssembler.rows`).
+    /// `Coordinator.waiting` has only stored turns, and asks this.
+    public static func lit(onAt onUrl: URL = LampSwitch.onURL,
+                           sinceAt sinceUrl: URL = LampSwitch.sinceURL)
+        -> (on: Set<String>, since: Date)? {
+        guard let since = since(from: sinceUrl) else { return nil }
+        return (loadOn(from: onUrl), since)
+    }
+
     /// How recent an agent with no process had to be to hold a place on the
     /// grid under the rule this replaces (`SessionRow.openFor`, 12 Nov 2026).
     /// Read once, on the first day, and by nothing else.
