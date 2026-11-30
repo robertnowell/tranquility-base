@@ -97,6 +97,14 @@ public enum ProcessSays: Equatable, Sendable {
     case waiting(short: String, full: String)
     /// Present and running, with no opinion on what it is doing.
     case alive
+    /// The witness looked and found no process (ruling 7, 30 Nov 2026).
+    ///
+    /// A statement, where `silent` is the lack of one: the registry answered
+    /// and this session is not in it. It decides exactly one thing, that a
+    /// turn the file calls open cannot be in progress. It never makes a row
+    /// grey: an agent with no process keeps its lamp, and the app starts the
+    /// process behind the next act on it.
+    case absent
 }
 
 /// Which witness decided, carried on the verdict so a wrong lamp can be traced
@@ -105,9 +113,8 @@ public enum WitnessKind: String, Equatable, Sendable {
     case process
     case file
     case restart
-    /// The user switched this row on, or a reply is in flight. Facts about US,
-    /// not observations of the session, and deliberately the lowest precedence.
-    case user
+    /// A reply is in flight. A fact about US, not an observation of the
+    /// session, and deliberately the lowest precedence.
     case delivery
     /// Nothing had anything to say.
     case none
@@ -125,7 +132,7 @@ public enum SessionState: String, Equatable, Sendable {
     case working
     /// Stopped on something it cannot pass alone. The needs-you channel.
     case blocked
-    /// Alive with nothing in flight.
+    /// Nothing in flight: the turn is over and the agent stands by.
     case quiet
 }
 
@@ -143,13 +150,16 @@ public struct Verdict: Equatable, Sendable {
     /// The colour this verdict draws. A pure mapping, kept beside the states
     /// it maps so a new state cannot be added without answering for its lamp.
     ///
-    /// Green is not here: "you have something unread" belongs to the band that
-    /// owns stored turns, not to this merge.
+    /// Quiet is green (ruling-three-lamps rule 2: "a turn that finished and
+    /// is standing by for the next one"). It drew the dim `running` lamp until
+    /// 30 Nov 2026, which sent a quiet agent to Past Agents and made a fourth
+    /// lamp out of whether a process was alive. Grey now means one thing: the
+    /// user switched the lamp off, and the switch applies it, not this merge.
     public var lamp: Lamp {
         switch state {
         case .working: return .working
         case .blocked: return .fault
-        case .quiet:   return .running
+        case .quiet:   return .ready
         }
     }
 
@@ -180,13 +190,11 @@ public enum SessionVerdict {
     ///   - file: what the session's own transcript or rollout says.
     ///   - resumed: this process is newer than the words in the file, so the two
     ///     are describing different processes (`AgentRestart`).
-    ///   - pickedUp: the user switched this row on. A fact about the user.
     ///   - isInFlight: a reply is on its way. A fact about us.
     public static func resolve(
         process: Testimony<ProcessSays>,
         file: Testimony<SessionActivity>,
         resumed: Bool = false,
-        pickedUp: Bool = false,
         isInFlight: Bool = false
     ) -> Verdict {
         // 1. The process says it is holding for a human. Above everything: this
@@ -196,12 +204,21 @@ public enum SessionVerdict {
             return Verdict(state: .blocked, witness: .process, because: short, detail: full)
         }
 
-        // 2. Restarted mid-turn, and told us nothing since. The process says idle
-        //    and is right; the file says working and is right; they are talking
-        //    about different processes. Suppressed only by a process that is
-        //    visibly busy, because then blue is simply the truth.
-        if process.observed != .busy, resumed,
-           let said = AgentRestart.reason(for: file.observed) {
+        // 2. A turn that stopped before its end (ruling 4, 16 Nov 2026). The
+        //    file says a turn is open, and the process that ran it is gone:
+        //    either nothing runs now (`absent`), or a new process came up after
+        //    the file's last word (`resumed`) and has been told nothing. Both
+        //    draw the same row with the same words, so a start behind the
+        //    scenes changes nothing the user sees. Suppressed only by a process
+        //    that is visibly busy, because then blue is simply the truth.
+        //
+        //    A resumed process whose turn had FINISHED used to go amber here
+        //    too ("restarted, waiting on you", 19 Aug). It stays as it was:
+        //    ruling 7 says a restart changes nothing, and a finished turn is
+        //    green before the restart and after it.
+        let ended = process.observed == .absent
+            || (resumed && process.observed != .busy)
+        if ended, let said = AgentRestart.stopped(for: file.observed) {
             return Verdict(state: .blocked, witness: .restart,
                            because: said.short, detail: said.full)
         }
@@ -248,16 +265,17 @@ public enum SessionVerdict {
             }
         }()
 
-        // 4 and 5 speak only for rows that had nothing of their own to say.
-        // Every rule above is a fact about the agent, and none of them may be
-        // overwritten by a fact about the user.
-        guard observed.state == .quiet else { return observed }
-        if isInFlight { return Verdict(state: .working, witness: .delivery) }
-        guard pickedUp else { return observed }
-        return Verdict(state: .blocked, witness: .user,
-                       because: "standing by",
-                       detail: "You switched this session on. It is alive with nothing "
-                             + "in flight, waiting for what you tell it next.")
+        // 4 speaks only for rows that had nothing of their own to say. Every
+        // rule above is a fact about the agent, and none of them may be
+        // overwritten by a fact about us.
+        //
+        // There was a rule 5 until 30 Nov 2026: a quiet row the user had
+        // switched on drew amber, "standing by" (19 Aug). Amber was the only
+        // way to light a quiet row then. Quiet is green now, the switch alone
+        // decides on and off, and amber is back to the unanticipated
+        // (ruling-three-lamps rule 4).
+        guard observed.state == .quiet, isInFlight else { return observed }
+        return Verdict(state: .working, witness: .delivery)
     }
 
     /// What the live process amounts to as testimony.
@@ -272,13 +290,18 @@ public enum SessionVerdict {
     /// `HarnessCapabilities.registersWithLiveness` is CONSULTED rather than
     /// merely recorded, which the 01 Sep research named as the gap between
     /// documenting the harness differences and enforcing them.
+    ///
+    /// `known` is whether the liveness registry answered on this read. Only
+    /// then is a missing session `absent`, a statement. An unreadable registry
+    /// is `silent`: "could not look" is not "not there" (10 and 16 Sep).
     public static func testimony(of live: LiveSession?, harness: String? = nil,
-                                 resumed: Bool = false) -> Testimony<ProcessSays> {
+                                 resumed: Bool = false,
+                                 known: Bool = false) -> Testimony<ProcessSays> {
         guard let live else {
-            guard let harness,
-                  !KnownHarnesses.adapter(for: harness).capabilities.registersWithLiveness
-            else { return .silent }
-            return .outOfScope
+            guard let harness else { return .silent }
+            guard KnownHarnesses.adapter(for: harness).capabilities.registersWithLiveness
+            else { return .outOfScope }
+            return known ? .says(.absent) : .silent
         }
         if let at = WaitingAt.read(status: live.status, waitingFor: live.waitingFor,
                                    resumed: resumed) {

@@ -55,6 +55,89 @@ public enum LampSwitch {
         QueueStore.supportDirectory.appendingPathComponent("lamp-on.json")
     }
 
+    // MARK: - The first day
+
+    /// The moment age and the process stopped turning lamps off.
+    ///
+    /// Ruled 30 Nov 2026 (ruling 7): "no they should not auto turn off", and a
+    /// restart of the Mac changes nothing the user sees. Until then a lamp
+    /// went out when its process ended, and a row left the grid 7 days after
+    /// its last word, so nothing had to remember which lamps were on. Now only
+    /// the user's click turns one off, and that needs a starting point: with
+    /// no age rule, every transcript on the disk is an agent that was never
+    /// switched off. On this machine that was 7,113 files on the day of the
+    /// ruling.
+    ///
+    /// So the first launch of this rule writes the lamps that are lit that
+    /// day into the on file (`firstDay`), and records the moment here. From
+    /// then on an agent in neither switch file is on when it has spoken since
+    /// this moment, and off when it has not.
+    ///
+    /// A date, not a list. The two switch files stay the only record of the
+    /// user's switch (ruling 2: no file lists the open agents).
+    public static var sinceURL: URL {
+        QueueStore.supportDirectory.appendingPathComponent("lamp-since.json")
+    }
+
+    private struct Since: Codable { let since: Double }
+
+    public static func since(from url: URL = LampSwitch.sinceURL) -> Date? {
+        guard let data = try? Data(contentsOf: url),
+              let stored = try? JSONDecoder().decode(Since.self, from: data)
+        else { return nil }
+        return Date(timeIntervalSince1970: stored.since)
+    }
+
+    public static func recordSince(_ date: Date, at url: URL = LampSwitch.sinceURL) {
+        guard let data = try? JSONEncoder().encode(Since(since: date.timeIntervalSince1970))
+        else { return }
+        try? PrivateStorage.createDirectory(at: url.deletingLastPathComponent())
+        try? data.write(to: url)
+        PrivateStorage.protect(url)
+    }
+
+    /// How recent an agent with no process had to be to hold a place on the
+    /// grid under the rule this replaces (`SessionRow.openFor`, 12 Nov 2026).
+    /// Read once, on the first day, and by nothing else.
+    public static let openBeforeTheFirstDay: TimeInterval = 7 * 24 * 60 * 60
+
+    /// The lamps that are on at the first day: what the old rule held open.
+    ///
+    /// A row the user had not filed, that had a process, or runs somewhere
+    /// else, or spoke inside the old 7 days. "The lamps that your grid shows
+    /// lit on the day of release stay on. Each other agent starts off."
+    ///
+    /// Pure, so the choice is a test and not a launch.
+    public static func firstDay(rows: [SessionRow], live: Set<String>, now: Date) -> Set<String> {
+        Set(rows.filter { row in
+            guard !row.switchedOff else { return false }
+            if live.contains(row.id) || row.door != .terminal { return true }
+            guard let spoke = row.lastActivity else { return false }
+            return now.timeIntervalSince(spoke) <= openBeforeTheFirstDay
+        }.map(\.id))
+    }
+
+    /// Write the first day: the on file becomes exactly `on`, the moment is
+    /// recorded, and the on file as it was is kept beside it once.
+    ///
+    /// The earlier on file held every row the user ever picked up from the
+    /// list, never pruned by age: 81 ids on this machine, 41 of them silent
+    /// for more than 30 days. Carrying those over would light rows the grid
+    /// had not shown for months.
+    public static func beginFirstDay(on: Set<String>, now: Date,
+                                     onAt onUrl: URL = LampSwitch.onURL,
+                                     sinceAt sinceUrl: URL = LampSwitch.sinceURL) {
+        let before = onUrl.deletingPathExtension()
+            .appendingPathExtension("before-first-day.json")
+        if !FileManager.default.fileExists(atPath: before.path),
+           let old = try? Data(contentsOf: onUrl) {
+            try? old.write(to: before)
+            PrivateStorage.protect(before)
+        }
+        save(on, to: onUrl)
+        recordSince(now, at: sinceUrl)
+    }
+
     // MARK: - The rule
 
     /// Whether this session sits in the list rather than on the grid.

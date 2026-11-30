@@ -303,10 +303,14 @@ public struct SessionRow: Equatable, Sendable {
     /// hands the row its real state again, because this copy is derived
     /// on every repaint and never stored.
     public func switchedOffCopy() -> SessionRow {
+        // `lastActivity` is carried: the rows whose lamp is off order by
+        // it. It was dropped here until 30 Nov 2026, so a filed row had no
+        // date and sat wherever its band happened to enumerate it.
         SessionRow(id: id, name: name, aux: aux, lamp: .running,
                    revivable: revivable, read: read, switchedOff: true,
                    detail: detail, harness: harness, door: door,
-                   hasRecordedTurn: hasRecordedTurn, fault: fault)
+                   hasRecordedTurn: hasRecordedTurn, lastActivity: lastActivity,
+                   fault: fault)
     }
 
     /// What the pointer gets when it rests on a row: the full name, and

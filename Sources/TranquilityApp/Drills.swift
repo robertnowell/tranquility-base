@@ -1382,7 +1382,13 @@ extension StatusHUD {
         ])
     }
 
-    /// A restarted agent is on the grid, not in Past Agents.
+    /// A restarted agent is on the grid, and a start changes no lamp.
+    ///
+    /// RE-RULED 30 Nov 2026 (ruling 7: a restart changes nothing). A turn that
+    /// stopped before its end is amber with the same words whether or not a
+    /// new process is up. A turn that had finished is green before the
+    /// restart and after it: the 19 Aug widening below made it amber, and
+    /// that is withdrawn. The history stays for the reason the row is lit.
     ///
     /// Ruled 19 Aug, on `04d50469`: killed between a tool call and its result,
     /// resumed seven minutes later, and filed away by the panel while its owner
@@ -1406,15 +1412,17 @@ extension StatusHUD {
         // word at 22:25:22, the process up at 22:32:22.
         let lastWord = Date(timeIntervalSince1970: 1_787_178_322)
         let restart = Date(timeIntervalSince1970: 1_787_178_742.354)
-        // The lamp half of `lampAndReason`, for a process reporting `idle` —
-        // which is where every one of these rows used to land as quiet.
+        // The arbiter itself, for a process reporting `idle` — which is
+        // where every one of these rows used to land as quiet.
         func lamp(_ activity: SessionActivity, startedAt: Date?)
             -> (lamp: Lamp, aux: String) {
-            guard AgentRestart.resumed(startedAt: startedAt, lastWord: lastWord),
-                  let said = AgentRestart.reason(for: activity)
-            else { return (.running, "quiet") }
-            return (.fault, said.short)
+            let verdict = SessionVerdict.resolve(
+                process: .says(.idle), file: .says(activity),
+                resumed: AgentRestart.resumed(startedAt: startedAt, lastWord: lastWord))
+            return (verdict.lamp, verdict.because ?? "quiet")
         }
+        // The same stopped turn before the app has started a new process.
+        let noProcess = SessionVerdict.resolve(process: .says(.absent), file: .says(.working))
         let interrupted = lamp(.working, startedAt: restart)
         let reopened = lamp(.idle, startedAt: restart)
         let stalled = lamp(.stalled(reason: "silent for 2h"), startedAt: restart)
@@ -1427,11 +1435,14 @@ extension StatusHUD {
         let listed = Set(Self.pastAgents(rows).map(\.id))
 
         SelfTest.report("restartedAgent", [
-            ("aRestartLightsTheLamp", interrupted.lamp == .fault),
-            ("aRestartedStallLightsToo", stalled.lamp == .fault),
-            // The 19 Aug widening: a clean finish is still a restart.
-            ("aReopenedConversationLightsToo", reopened.lamp == .fault),
-            ("theRowSaysWhichKindItIs", interrupted.aux != reopened.aux),
+            ("aStoppedTurnIsAmber", interrupted.lamp == .fault),
+            ("aStoppedStallIsAmberToo", stalled.lamp == .fault),
+            // Ruling 7: a clean finish is green, with a new process or none.
+            ("aFinishedTurnStaysGreen", reopened.lamp == .ready),
+            ("theRowSaysItStopped", interrupted.aux == "stopped mid-turn"),
+            // The start behind the scenes changes neither the lamp nor the words.
+            ("aStartChangesNothing",
+             noProcess.lamp == interrupted.lamp && noProcess.because == interrupted.aux),
             ("bothAreDrawnOnTheGrid",
              drawn.isSuperset(of: ["interrupted", "reopened"])),
             ("neitherIsFiledAway",
@@ -1443,7 +1454,7 @@ extension StatusHUD {
             // now draws on the grid same as its restarted neighbours; the
             // real assertion is the LAMP, which is untouched either way.
             ("anUnrestartedSessionIsUntouched",
-             untouched.lamp == .running && drawn.contains("neverRestarted")),
+             untouched.lamp == .ready && drawn.contains("neverRestarted")),
             // And it retires itself the moment the session is spoken to.
             ("typingEndsIt",
              !AgentRestart.resumed(startedAt: restart,

@@ -183,10 +183,11 @@ extension AppDelegate {
         // Asked once per build. Both the local rows and the remote ones read
         // it, and each call is a registry read, a view query and a sweep.
         let waiting = (try? coordinator.waiting()) ?? []
-        let verdict = GridAssembler.rows(GridAssembler.RowInputs(
+        let scanned = SessionDiscovery.discoverIfScanned()?.sessions
+        var inputs = GridAssembler.RowInputs(
             waiting: waiting,
             known: known,
-            discovered: SessionDiscovery.discoverIfScanned()?.sessions ?? [],
+            discovered: scanned ?? [],
             liveById: liveById,
             boundaries: boundaries,
             switchedOff: LampSwitch.load(),
@@ -200,7 +201,28 @@ extension AppDelegate {
             recordedTurns: recordedTurns,
             remote: remoteAgents(waiting: waiting),
             // nil is "could not read the registry"; [] is "nobody is home".
-            livenessKnown: probe != nil))
+            livenessKnown: probe != nil,
+            lampSince: LampSwitch.since())
+
+        // THE FIRST DAY (ruling 7, 30 Nov 2026). Age and the end of a process
+        // no longer turn a lamp off, so the first repaint under that rule
+        // records which lamps are on. Only with both witnesses in hand: a scan
+        // that has not landed or a registry that did not answer would write a
+        // short list, and every agent missing from it would start off.
+        // Never from a second instance: a drill beside the live app must not
+        // decide the user's lamps.
+        if inputs.lampSince == nil, scanned != nil, probe != nil,
+           !CommandLine.arguments.contains("--allow-second-instance") {
+            let before = GridAssembler.rows(inputs).rows
+            let on = LampSwitch.firstDay(rows: before, live: Set(liveById.keys), now: now)
+            LampSwitch.beginFirstDay(on: on, now: now)
+            Permissions.log("lamp: first day recorded — \(on.count) of \(before.count) "
+                + "agents are on, \(inputs.switchedOn.count) ids were in the on file")
+            Track.record("lamp_first_day", ["on": .int(on.count), "rows": .int(before.count)])
+            inputs.switchedOn = on
+            inputs.lampSince = now
+        }
+        let verdict = GridAssembler.rows(inputs)
 
         // Recorded before anything is drawn so the card can ask the same
         // question the rows answered, and get the same answer.
