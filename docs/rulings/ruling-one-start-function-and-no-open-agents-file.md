@@ -142,7 +142,39 @@ after a restart, the stored limit, and the removal of the words "revive" and
 live run for each door, a restart drill for the grid, and a drill or
 screenshot for each card and chip.
 
+### Ruling 6: one list, and a lamp that is on or off
+
+Robert, 30 Nov: "there's no notion of like current and former or revived or
+not revived. These are just your agents in your sidebar." "we want to get rid
+of the past agents screen. Completely, and now we just scroll in our grid."
+"all we keep basically is like lamp on, lamp off ... as soon as a new message
+comes in, like, obviously that turns the lamp on. But if you get tired of an
+agent or whatever, you can turn the lamp off."
+
+- The Past Agents screen leaves the app. The grid is the one list of agents,
+  and it scrolls.
+- A row never shows whether a process exists. Rule 7 of
+  `ruling-three-lamps.md` (14 Sep: greyed out means the process is gone and
+  revival is the tap) is withdrawn. Rules 1 to 5 and 8 to 10 stand.
+- A finished turn turns the lamp on. The user's click turns it off. Turning a
+  lamp off still stops nothing.
+- The 18 Aug rule that the grid and the list are two faces of one ordered
+  list becomes one face. Rule 8 of `ruling-project-folders.md` (the list
+  stays flat) now describes the rows whose lamp is off.
+
+Measured 14 Sep 2026 on the real panel: 201 of the 223 green rows had no live
+process, so the lamp already ignored the process for most rows. Measured 30
+Nov 2026 (`tbase discover`): 17 of the 17 interactive agents inside the 7-day
+window had a process.
+
 ### Still not ruled
 
 - What the app reads aloud after a restart of the Mac. The review recommends
   nothing: each row shows an unread turn and a tap reads it.
+- Whether 7 quiet days turn a lamp off for an agent that still has a process.
+  Rule 6 of `ruling-three-lamps.md` says only the user's click makes a lamp
+  grey. Ruling 3 sets 7 days. With no process in the picture the two must
+  become one rule.
+- Where search lives when the Past Agents screen is gone. The building
+  session moves it into the one list.
+- Whether End Session stays in the right-click menu. It stays until ruled.
