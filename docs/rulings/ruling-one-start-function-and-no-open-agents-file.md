@@ -167,14 +167,37 @@ process, so the lamp already ignored the process for most rows. Measured 30
 Nov 2026 (`tbase discover`): 17 of the 17 interactive agents inside the 7-day
 window had a process.
 
+### Ruling 7: no lamp turns off by itself, and a restart changes nothing
+
+Robert, 30 Nov, asked whether 7 quiet days turn a lamp off: "no theyu should
+not auto turn off -- when computer restarts view should be identical and
+functionality identical to before trning off computer". And: "all agents are
+alive, even if the process was lost behind the scenes, user experience is
+identical".
+
+- No age turns a lamp off. This replaces ruling 3: the 7-day limit and
+  `SessionRow.openFor` leave. Rule 6 of `ruling-three-lamps.md` stands as
+  written: only the user's click makes a lamp grey.
+- After a restart of the Mac the panel shows the same rows, in the same
+  order, with the same lamps.
+- After a restart every act on a row works as before. The app starts the
+  process behind the act, through the one start function.
+- Ruling 4 stands until ruled again: a turn in flight at the restart cannot
+  be the same after it, and its row wears amber.
+
+Measured 30 Nov 2026: `tbase revive 2f418551` started an agent whose process
+the 17 Nov restart had ended, in 8.7 s, live as pid 20078. The 7 days existed
+because a row with no process could not answer. It can now.
+
 ### Still not ruled
 
 - What the app reads aloud after a restart of the Mac. The review recommends
   nothing: each row shows an unread turn and a tap reads it.
-- Whether 7 quiet days turn a lamp off for an agent that still has a process.
-  Rule 6 of `ruling-three-lamps.md` says only the user's click makes a lamp
-  grey. Ruling 3 sets 7 days. With no process in the picture the two must
-  become one rule.
+- Which lamps are on when this change ships. Age and the process gave the
+  answer until now. The building session keeps the lamps that the grid shows
+  lit on that day and starts every other agent off.
+- Whether the app continues a stopped turn by itself at launch, in place of
+  the amber row of ruling 4.
 - Where search lives when the Past Agents screen is gone. The building
   session moves it into the one list.
 - Whether End Session stays in the right-click menu. It stays until ruled.
