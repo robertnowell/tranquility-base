@@ -86,8 +86,9 @@ final class GridRowsTests: XCTestCase {
         let rows = GridAssembler.rows(inputs(waiting: [w], live: [:], livenessKnown: true)).rows
         let row = rows.first { $0.id == "dead-1" }
         XCTAssertEqual(row?.lamp, .ready)
-        XCTAssertEqual(row?.revivable, false)
-        XCTAssertEqual(row.map { SessionRow.lampAction(for: $0, on: .grid) }, .turnOff)
+        XCTAssertEqual(row?.switchedOff, false)
+        XCTAssertNil(row?.fault, "an owed turn with no process is not a fault")
+        XCTAssertEqual(row.map { SessionRow.lampAction(for: $0) }, .turnOff)
     }
 
     /// The other answer: the registry could not be read at all. Nobody is
@@ -98,7 +99,7 @@ final class GridRowsTests: XCTestCase {
         let rows = GridAssembler.rows(inputs(waiting: [w], live: [:], livenessKnown: false)).rows
         let row = rows.first { $0.id == "held-1" }
         XCTAssertEqual(row?.lamp, .ready)
-        XCTAssertEqual(row?.revivable, false)
+        XCTAssertEqual(row?.switchedOff, false)
     }
 
     // MARK: - The liveness probe, and the crash it caused twice
@@ -544,7 +545,7 @@ final class GridRowsTests: XCTestCase {
             waiting: [waiting(A)], live: [B: live(B)]))
         let row = verdict.rows.first { $0.id == A }
         XCTAssertEqual(row?.lamp, .ready)
-        XCTAssertFalse(row?.revivable == true)
+        XCTAssertEqual(row?.switchedOff, false)
     }
 
     /// But it is never blue with no process: blue says the agent works now.
@@ -734,7 +735,8 @@ extension GridRowsTests {
         XCTAssertEqual(row?.name, "the real one", "with the provider's own title, not a short id")
         XCTAssertEqual(row?.door, .page(URL(string: "https://crobot.example/task/ui-task")!),
                        "and its door is the page, never a terminal onto a pane we do not own")
-        XCTAssertNotEqual(row?.lamp, .unlit, "a finished cloud turn is green, not a dead husk")
+        XCTAssertEqual(row?.lamp, .ready, "a finished cloud turn is green, not a husk")
+        XCTAssertEqual(row?.switchedOff, false)
     }
 
     /// The guard is narrow: a purely local session that a provider does NOT
