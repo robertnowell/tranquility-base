@@ -3694,6 +3694,15 @@ final class StatusHUD: NSObject {
         gridScroll.map { $0.reflectScrolledClipView($0.contentView) }
     }
 
+    /// To the last row. For a picture of the rows whose lamp is off.
+    func scrollGridToEnd() {
+        guard let gridScroll else { return }
+        gridDoc.layoutSubtreeIfNeeded()
+        let end = max(0, gridDoc.frame.height - gridScroll.contentView.bounds.height)
+        gridScroll.contentView.scroll(to: NSPoint(x: 0, y: end))
+        gridScroll.reflectScrolledClipView(gridScroll.contentView)
+    }
+
     @objc nonisolated private func searchRowTapped() {
         MainActor.assumeIsolated { onOpenSearch?() }
     }

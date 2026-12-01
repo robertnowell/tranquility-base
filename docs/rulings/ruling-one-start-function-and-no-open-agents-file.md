@@ -189,15 +189,32 @@ Measured 30 Nov 2026: `tbase revive 2f418551` started an agent whose process
 the 17 Nov restart had ended, in 8.7 s, live as pid 20078. The 7 days existed
 because a row with no process could not answer. It can now.
 
+### Built 30 Nov 2026, in pull request 798
+
+- The Past Agents screen is removed. The grid is one scrolling list: lamps on
+  first, then one rule, then lamps off, newest first. The window keeps its
+  place when a lamp changes.
+- Search is a field over the grid. With no words the grid's rows stay. With
+  words the answers take their place. It is not a screen.
+- The lamp column reads one fact: on turns off, off turns on.
+- The same right-click menu is on every row that can be opened.
+- A tap on a row whose turn a restart stopped sends "continue" through the
+  reply code, which starts the process (ruling 4).
+- End Session ends the process and turns the lamp off. A row does not show a
+  process, so ending one alone would change nothing on screen.
+- The words revive, resumed, gone and past agents are removed from chips,
+  cards and notices.
+
 ### Still not ruled
 
-- What the app reads aloud after a restart of the Mac. The review recommends
-  nothing: each row shows an unread turn and a tap reads it.
+- What the app reads aloud after a restart of the Mac. The building session
+  reads nothing: each row shows an unread turn and a tap reads it.
 - Which lamps are on when this change ships. Age and the process gave the
   answer until now. The building session keeps the lamps that the grid shows
   lit on that day and starts every other agent off.
-- Whether the app continues a stopped turn by itself at launch, in place of
-  the amber row of ruling 4.
-- Where search lives when the Past Agents screen is gone. The building
-  session moves it into the one list.
-- Whether End Session stays in the right-click menu. It stays until ruled.
+- Whether rows whose lamp is off fill a quiet panel up to 8 rows. The building
+  session fills it, so the list always has a window to scroll.
+- Whether End Session should turn the lamp off, as built, or leave it on.
+- Whether a list older than 30 days draws without a search. It does not:
+  search reaches every agent, and the list draws 30 days plus every lamp
+  that is on.

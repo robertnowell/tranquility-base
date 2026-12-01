@@ -469,10 +469,20 @@ extension StatusHUD {
     /// 13 Aug, which is how this came to exist). PNG bytes, or nil when no
     /// panel is up.
     func poseSnapshot() -> Data? {
-        guard let view = panel?.contentView else { return nil }
-        view.layoutSubtreeIfNeeded()
+        // The panel's own surface, not the window's content view. The content
+        // view is a glass effect view on macOS 26, and a glass view caches as
+        // an empty white sheet: every picture this took was blank from the
+        // day the glass landed (measured 30 Nov 2026, on `grid` and on the
+        // live grid alike). The surface holds every word and lamp. It is
+        // clear, because the glass is what sits behind it, so for the length
+        // of the picture it wears the dark the glass is held at.
+        guard let view = surfaceView ?? panel?.contentView else { return nil }
+        panel?.contentView?.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        let clear = view.layer?.backgroundColor
+        view.layer?.backgroundColor = NSColor(white: 0.09, alpha: 1).cgColor
         view.cacheDisplay(in: view.bounds, to: rep)
+        view.layer?.backgroundColor = clear
         return rep.representation(using: .png, properties: [:])
     }
 }

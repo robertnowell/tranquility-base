@@ -2078,6 +2078,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             openSearch()
             RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            // `--words "..."` types into the field, so the picture shows the
+            // answers in place of the rows.
+            if let w = CommandLine.arguments.firstIndex(of: "--words"),
+               w + 1 < CommandLine.arguments.count {
+                hud.searchList.filterForTesting(CommandLine.arguments[w + 1])
+                RunLoop.current.run(until: Date().addingTimeInterval(2.0))
+            }
             if let png = hud.poseSnapshot() {
                 try? png.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
                 Permissions.log("search-shot: wrote \(CommandLine.arguments[i + 1])")
@@ -2089,8 +2096,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
                 if let i = CommandLine.arguments.firstIndex(of: "--live-grid-shot"),
            i + 1 < CommandLine.arguments.count {
+            // The scan first. The rows whose lamp is off come from the
+            // transcripts on disk, and a picture taken before the scan lands
+            // shows none of them (30 Nov 2026: "19 on, 0 off").
+            if !CommandLine.arguments.contains("--cold") { SessionDiscovery.warm() }
             showIdleGrid()
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            // `--scrolled` photographs the end of the list: the rows whose
+            // lamp is off, which sit below the window.
+            if CommandLine.arguments.contains("--scrolled") {
+                hud.scrollGridToEnd()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
             if let png = hud.poseSnapshot() {
                 try? png.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
                 Permissions.log("live-grid-shot: wrote \(CommandLine.arguments[i + 1])")

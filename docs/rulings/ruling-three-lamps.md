@@ -37,10 +37,18 @@ measurement.
    spelling of "idle" may render as switched-off. The empty circle means one
    thing: the user clicked the lamp off.
 
-7. **Greyed out means the process is gone and revival is the tap.** Distinct
-   from 6: 6 is a filed agent that is still running, this is an agent that is
-   not. *"If the agent is turned off completely, like I have killed the process,
-   then it goes to grayed out, like revival."*
+7. **WITHDRAWN 30 Nov 2026. A row never shows whether a process exists.** The
+   rule was: greyed out means the process is gone and revival is the tap.
+   Robert, 30 Nov: *"there's no notion of like current and former or revived
+   or not revived. These are just your agents in your sidebar."* And: *"all
+   agents are alive, even if the process was lost behind the scenes, user
+   experience is identical"*. An agent whose process has ended keeps the lamp
+   it had. Every act on its row works, and the app starts the process behind
+   the act. There is one grey: rule 6, the lamp the user turned off. Rulings 6
+   and 7 of `ruling-one-start-function-and-no-open-agents-file.md` hold the
+   words and the measurement (an agent with no process started in 8.7 s).
+   One exception stands, by ruling 4 of that file: a turn that was in flight
+   when its process ended wears amber, and one tap or one reply continues it.
 
 8. **A vendor's own word `idle` is GREEN.** crobot says `idle` when the sandbox
    is up and the turn is over, which is exactly rule 2's third case. Mapping a
