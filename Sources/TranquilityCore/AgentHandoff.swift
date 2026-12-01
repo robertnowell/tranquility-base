@@ -186,6 +186,14 @@ public enum AgentHandoff {
         /// What the user said after the handoff context, which is what the
         /// new agent is actually for. Empty when they sent the handoff alone.
         public let instruction: String
+
+        /// A native fork sends no handoff message, so there is nothing to
+        /// parse: the launch that made the fork states what it continued.
+        public init(sourceName: String, sourceSessionId: String, instruction: String = "") {
+            self.sourceName = sourceName
+            self.sourceSessionId = sourceSessionId
+            self.instruction = instruction
+        }
     }
 
     /// Whether a sent message is a continued agent's first message, and what
