@@ -1932,9 +1932,8 @@ extension AppDelegate {
                 report("not_live", nil)
                 await MainActor.run { [weak self] in
                     self?.hud.finishGoToSession(reviveIfGone
-                        ? "That agent isn't running any more, and I can't find its history "
-                          + "to bring it back from."
-                        : "That agent came back, but I can't find its process to open. "
+                        ? "Couldn't open that agent. Its conversation file is missing."
+                        : "Couldn't open that agent's terminal yet. "
                           + "Try again in a moment.", about: sessionId)
                 }
                 return
@@ -1990,7 +1989,7 @@ extension AppDelegate {
                 Permissions.log("goTo: \(sessionId.prefix(8)) is gone by the ledger's account")
                 report("gone", nil)
                 await MainActor.run { [weak self] in
-                    self?.hud.finishGoToSession("That agent isn't running any more.", about: sessionId)
+                    self?.hud.finishGoToSession("Couldn't open that agent. Try again in a moment.", about: sessionId)
                 }
                 return
             case .unhosted:

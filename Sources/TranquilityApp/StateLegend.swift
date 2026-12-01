@@ -955,7 +955,7 @@ enum StateLegend {
     /// fresh agent is worth starting only if it opens holding the thing you
     /// were reading.
     static func orphanedArtifact(_ name: String, directory: String) -> String {
-        "The agent that made \(name) isn't running any more. "
+        "I can't find the agent that made \(name). "
         + "Start one in \(directory) that opens with it?"
     }
 
