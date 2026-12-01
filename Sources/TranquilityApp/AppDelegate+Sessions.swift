@@ -262,7 +262,7 @@ extension AppDelegate {
                                                       hasCompletedTurn: known != nil)
         let who = resolved?.prefix(8) ?? session?.prefix(8) ?? "-"
         Permissions.log("deeplink: discuss, \(who) row="
-            + (row.map { "\($0.lamp)" + ($0.revivable ? " revivable" : "") } ?? "none")
+            + (row.map { "\($0.lamp)" + ($0.switchedOff ? " off" : "") } ?? "none")
             + " turn=\(known != nil) -> \(destination)")
         var routed: [String: TrackValue] = ["to": Track.token(from: "\(destination)"),
                                             "has_row": .bool(row != nil)]
@@ -290,18 +290,10 @@ extension AppDelegate {
             // told us where it lives. Same intent, different door, decided by
             // the row rather than by anything here asking what it is.
             NSWorkspace.shared.open(url)
-        case .revive:
-            guard let row else { return }
-            // `revive` speaks the stored brief first and resumes behind it, so
-            // the card you would have got anyway appears, with the agent coming
-            // back under it. The panel is raised first: a row tap already has
-            // the grid on stage, a link click may not.
-            showPanel()
-            revive(row.id, name: row.name)
         case .refused:
             guard let row else { return }
-            // The grid's own refusal: unlit and unproven, or its directory is
-            // gone. Said on the panel rather than swallowed.
+            // The grid's own refusal: a remote row with no door. Said on the
+            // panel rather than swallowed.
             showPanel()
             hud.refuseRowTap(row.id)
         case .invitation:
@@ -1518,23 +1510,18 @@ extension AppDelegate {
     /// AGAIN here, on a fresh probe, at the moment of the act.
     ///
     /// Off-main because it drives Terminal through AppleScript.
-    /// The graveyard, built once and handed over whole.
-    ///
-    /// Every interactive session in the window, live ones included: the job is
-    /// "I don't know which tab that workstream is in", and a session you left
-    /// running in a tab you have lost is exactly as hard to find as a dead one.
-    /// The verb differs — a live row goes to its tab, a dead one comes back —
-    /// and the row already knows which it is.
+    /// Open the search field over the grid, and prepare what a search may
+    /// answer with. There is no second list: with no words in the field the
+    /// grid's own rows stay on screen (ruling 6, 30 Nov 2026).
     ///
     /// Off-main because the scan can walk the archive, then applied on the main
     /// actor in one shot.
-    func openPastAgents() {
+    func openSearch() {
         let warm = SessionDiscovery.hasScanned()
-        let rows = warm ? sessionRowsNow() : []
-        let initial = pastAgentItems(StatusHUD.pastAgents(rows))
-        hud.pastList?.archiveRead = warm
-        hud.showPastAgents(items: initial)
-        guard case .pastAgents = hud.state, let list = hud.pastList else { return }
+        let rows = sessionRowsNow()
+        hud.searchList?.archiveRead = warm
+        hud.showSearch(rows: rows, searchable: searchItems(rows))
+        guard case .searching = hud.state, let list = hud.searchList else { return }
         let opening = list.openingGeneration
         let index = pastAgentSearch
         // The search answers at once, from the index on disk. Nothing is
@@ -1544,12 +1531,12 @@ extension AppDelegate {
         list.installSearch({ query, order, everyExcerpt in
             // A family folds into one row, so a page of rows can need a few
             // more passages than it has rows.
-            let found = try index.search(query, order: order, limit: PastAgentsList.searchLimit,
-                                         excerpts: everyExcerpt ? .max : PastAgentsList.resultPage * 2)
+            let found = try index.search(query, order: order, limit: AgentSearchList.searchLimit,
+                                         excerpts: everyExcerpt ? .max : AgentSearchList.resultPage * 2)
             return SessionKeywordIndex.merge(found, order: order, owner: owners.owner)
         }, opening: opening)
         list.indexProgress(pastAgentIndexProgress)
-        if warm { Track.record("past_agents_opened", ["rows": .int(initial.count)]) }
+        Track.record("search_opened", ["rows": .int(rows.count)])
         refreshPastAgentIndex()
 
         pastAgentPreparation?.cancel()
@@ -1563,16 +1550,11 @@ extension AppDelegate {
             let archive = SessionDiscovery.discoverArchive().sessions
             let lineage = SessionLineage.current()
             guard !Task.isCancelled else { return }
-            let all: [PastAgentsList.Item]? = await MainActor.run {
-                guard let self, case .pastAgents = self.hud.state,
-                      self.hud.pastList.openingGeneration == opening else { return nil }
-                let rows = warm ? rows : self.sessionRowsNow()
-                if !warm {
-                    let items = self.pastAgentItems(StatusHUD.pastAgents(rows))
-                    self.hud.pastList.finishArchive(items: items, opening: opening)
-                    Track.record("past_agents_opened", ["rows": .int(items.count)])
-                }
-                return self.pastAgentItems(rows)
+            let all: [AgentSearchList.Item]? = await MainActor.run {
+                guard let self, case .searching = self.hud.state,
+                      self.hud.searchList.openingGeneration == opening else { return nil }
+                self.hud.searchList.archiveRead = true
+                return self.searchItems(warm ? rows : self.sessionRowsNow())
             }
             guard let all else { return }
             var owner: [String: String] = [:]
@@ -1595,8 +1577,8 @@ extension AppDelegate {
             owners.set(owner)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard let self, case .pastAgents = self.hud.state else { return }
-                self.hud.pastList.setSearchable(all + self.pastAgentItems(archived: older),
+                guard let self, case .searching = self.hud.state else { return }
+                self.hud.searchList.setSearchable(all + self.searchItems(archived: older),
                                                 opening: opening)
             }
         }
@@ -1621,8 +1603,8 @@ extension AppDelegate {
             Task { @MainActor in
                 guard let self, self.pastAgentIndexing != nil else { return }
                 self.pastAgentIndexProgress = (done, total)
-                if case .pastAgents = self.hud.state {
-                    self.hud.pastList.indexProgress((done, total))
+                if case .searching = self.hud.state {
+                    self.hud.searchList.indexProgress((done, total))
                 }
             }
         }
@@ -1645,7 +1627,7 @@ extension AppDelegate {
                 } else {
                     Permissions.log(pass.line)
                 }
-                if case .pastAgents = self.hud.state { self.hud.pastList.indexProgress(nil) }
+                if case .searching = self.hud.state { self.hud.searchList.indexProgress(nil) }
             }
         }
     }
@@ -1697,7 +1679,7 @@ extension AppDelegate {
 
     /// Use the grid's own partition and names. The archive and index never
     /// invent a competing set of row identities or navigation actions.
-    private func pastAgentItems(_ rows: [SessionRow]) -> [PastAgentsList.Item] {
+    private func searchItems(_ rows: [SessionRow]) -> [AgentSearchList.Item] {
         let scanned = SessionDiscovery.discoverIfScanned()?.sessions ?? []
         let byID = Dictionary(scanned.map { ($0.sessionId, $0) },
                               uniquingKeysWith: { first, _ in first })
@@ -1713,37 +1695,50 @@ extension AppDelegate {
             let when = moved.map { SessionActivity.lastMovedLabel($0, now: now) }
             let hover = [SessionRow.hoverText(for: row), SessionRow.shortId(row.id)]
                 .compactMap { $0 }.joined(separator: "\n")
-            return PastAgentsList.Item(row: row, revivable: row.revivable,
+            return AgentSearchList.Item(row: row,
                                        haystack: haystack, aux: when, tooltip: hover,
                                        folder: folder)
         }
     }
 
     /// Rows for agents older than the grid's thirty days, which only a search
-    /// can reach. Built the way the grid builds a row for a session that is
-    /// not awake, so an old agent looks and revives like any other dead one.
-    private func pastAgentItems(archived sessions: [SessionDiscovery.Session]) -> [PastAgentsList.Item] {
+    /// can reach. Each is a row whose lamp is off, built the way the grid
+    /// builds one, so an old agent looks and opens like any other.
+    private func searchItems(archived sessions: [SessionDiscovery.Session]) -> [AgentSearchList.Item] {
         let now = Date()
         let book = ProjectStore.shared.current
         return sessions.map { found in
+            // A recorded turn means there is a card to open. Asked of the
+            // store, because nothing else knows about an agent this old.
+            let spoke = ((try? store?.latestStop(for: found.sessionId)) ?? nil) != nil
             let row = SessionRow(
                 id: found.sessionId,
                 name: GridAssembler.tabDisplayName(discovered: found.title, sessionId: found.sessionId,
                                                    callsign: nil, cwd: found.cwd),
-                aux: found.activity?.shortReason ?? SessionRow.shortId(found.sessionId),
-                lamp: .unlit, revivable: found.revivable,
-                detail: found.activity?.fullReason
-                    ?? (found.harness == CodexAdapter().id ? "Codex session" : nil),
-                harness: found.harness, lastActivity: found.lastActivityAt)
+                aux: SessionRow.shortId(found.sessionId),
+                lamp: .running, switchedOff: true,
+                detail: GridAssembler.harnessNote(found.harness),
+                harness: found.harness, hasRecordedTurn: spoke,
+                lastActivity: found.lastActivityAt)
             let folder = book.folder(of: row.id, origin: SessionLineage.lastKnownOrigin)?.name
             let hover = [SessionRow.hoverText(for: row), SessionRow.shortId(row.id)]
                 .compactMap { $0 }.joined(separator: "\n")
-            return PastAgentsList.Item(
-                row: row, revivable: row.revivable,
+            return AgentSearchList.Item(
+                row: row,
                 haystack: [row.name, row.id, found.cwd ?? "", folder ?? ""].joined(separator: " "),
                 aux: SessionActivity.lastMovedLabel(found.lastActivityAt, now: now),
                 tooltip: hover, folder: folder)
         }
+    }
+
+    /// A tap on a row whose turn a restart stopped (ruling 4, 17 Nov 2026:
+    /// "we want to make it easy for user to resume it"). The tap does what a
+    /// reply of "continue" does, through the same reply code: it starts the
+    /// agent's process and delivers the word.
+    func continueStoppedTurn(_ sessionId: String, name: String) {
+        Track.record("turn_continued", ["agent_id": Track.hash(sessionId), "via": "tap"])
+        Permissions.log("continue: \(sessionId.prefix(8)) tapped, sending continue")
+        Task { @MainActor in _ = await self.sendTyped("continue", to: sessionId) }
     }
 
     /// Focus a live session — tmux attach, or a Terminal.app tab for a
@@ -2018,8 +2013,8 @@ extension AppDelegate {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(manual, forType: .string)
                         }
-                        message = "That session was closed and couldn't be reopened here. "
-                            + "Copied the manual revival command to your clipboard. "
+                        message = "Couldn't start that agent here. "
+                            + "The command that starts it by hand is on your clipboard. "
                             + "Paste it in a terminal."
                     case .refused(let why):
                         Permissions.log("goTo: transfer refused \(sessionId.prefix(8)) — \(why)")
@@ -2159,7 +2154,7 @@ extension AppDelegate {
             }
             return
         }
-        await MainActor.run { self.hud.showReceipt(.reviving(name)) }
+        await MainActor.run { self.hud.showReceipt(.opening(name)) }
 
         var resumeId = SessionLineage.origin(of: sessionId)
         if let jobFull = job.sessionId, let cwd = job.cwd ?? live.cwd {
@@ -2237,7 +2232,7 @@ extension AppDelegate {
                 Permissions.log("recover: shell pid \(live.pid) would not exit; stopping here")
                 report("shell_would_not_exit", nil)
                 await MainActor.run {
-                    self.hud.showReceipt(.notRevived(
+                    self.hud.showReceipt(.notOpened(
                         "the old shell (pid \(live.pid)) would not exit; nothing else was changed"))
                 }
                 return
@@ -2256,7 +2251,7 @@ extension AppDelegate {
     /// says so instead of hopping.
     func revive(_ sessionId: String, name: String, thenGoTo: Bool = false) {
         Track.record("agent_revive_requested", ["agent_id": Track.hash(sessionId)])
-        hud.showReceipt(.reviving(name))
+        hud.showReceipt(.opening(name))
         let via: AgentStart.Via = thenGoTo ? .goToAgent : .tap
         Task.detached {
             // The one start function (ruled 14 Nov 2026). Everything that
@@ -2287,18 +2282,17 @@ extension AppDelegate {
             // receipt the first one already showed, and nothing else.
             Permissions.log("revive: \(short) tapped again while the first tap is still "
                 + "reopening it; nothing started, nothing announced")
-            await MainActor.run { self.hud.showReceipt(.reviving(name)) }
+            await MainActor.run { self.hud.showReceipt(.opening(name)) }
 
         case .running:
             Permissions.log("revive: \(short) already has a process; nothing started")
             await MainActor.run {
-                self.hud.showReceipt(.alreadyAwake)
                 if thenGoTo { self.goToSession(sessionId, reviveIfGone: false) }
             }
 
         case .unknown(let why):
             Permissions.log("revive: \(short) not started, \(why)")
-            await MainActor.run { self.hud.showReceipt(.notRevived("can't tell if it's running")) }
+            await MainActor.run { self.hud.showReceipt(.notOpened("couldn't check it, try again")) }
 
         case .started(let how, let pane, let pid, let cwd):
             Permissions.log("revive: \(short) \(how.rawValue)"
@@ -2309,7 +2303,7 @@ extension AppDelegate {
                 // what grows GO TO AGENT on the card (31 Aug).
                 await MainActor.run {
                     self.hud.attachLivePid(pid, sessionId: sessionId)
-                    self.hud.showReceipt(.revived(name))
+                    self.hud.showReceipt(.opened(name))
                     if thenGoTo { self.goToSession(sessionId, reviveIfGone: false) }
                 }
             } else if how == .resumed, let pane {
@@ -2317,7 +2311,7 @@ extension AppDelegate {
             } else {
                 // Attached or adopted, and no pid to show for it: the card
                 // keeps its receipt and loses its door.
-                await MainActor.run { self.hud.showReceipt(.revived(name)) }
+                await MainActor.run { self.hud.showReceipt(.opened(name)) }
             }
 
         case .waitingOnQuestion(let says, let screen, let pane):
@@ -2365,14 +2359,14 @@ extension AppDelegate {
         case .refused(let refusal, let cwd):
             switch refusal {
             case .notOnDisk, .directoryGone:
-                let why = refusal == .notOnDisk ? "no longer on disk" : "its directory is gone"
+                let why = refusal == .notOnDisk ? "its conversation file is missing" : "its folder is missing"
                 Permissions.log("revive: refused \(short), \(why)")
-                await MainActor.run { self.hud.showReceipt(.notRevived(why)) }
+                await MainActor.run { self.hud.showReceipt(.notOpened(why)) }
             case .liveElsewhere:
                 Permissions.log("revive: refused \(short), already live elsewhere")
                 await MainActor.run {
-                    self.hud.showReceipt(.notRevived(
-                        "it's already running somewhere I don't control. End it in that terminal"))
+                    self.hud.showReceipt(.notOpened(
+                        "it's open in a terminal I don't control. End it there"))
                 }
             case .exited(let lastScreen):
                 // A card, not a chip: the reason is a sentence (1 Sep: this
@@ -2382,9 +2376,9 @@ extension AppDelegate {
                 Permissions.log("revive: \(short) exited without resuming, "
                     + (why ?? "nothing on its screen to read"))
                 await MainActor.run {
-                    self.hud.showResult(why.map { "\(name) didn't come back. It said: \($0)" }
-                        ?? "\(name) didn't come back, and it exited without leaving "
-                            + "anything on screen to explain why.")
+                    self.hud.showResult(why.map { "\(name) didn't start. It said: \($0)" }
+                        ?? "\(name) didn't start, and it left nothing on screen "
+                            + "to explain why.")
                 }
             case .failed(let message, let worthRetrying, let harness):
                 Permissions.log("revive: failed \(short), \(message)")
@@ -2395,7 +2389,7 @@ extension AppDelegate {
                 // morning). In the agent's OWN harness spelling (26 Aug).
                 let launch = HarnessLaunch.forExistingSession(sessionId)
                 guard harness == ClaudeCodeAdapter().id, let cwd else {
-                    await MainActor.run { self.hud.showReceipt(.notRevived("couldn't attach")) }
+                    await MainActor.run { self.hud.showReceipt(.notOpened("couldn't attach")) }
                     return
                 }
                 let manual = SessionLauncher.manualRevival(
@@ -2404,8 +2398,8 @@ extension AppDelegate {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(manual, forType: .string)
                     self.hud.showResult(
-                        "Couldn't reopen \(name) here. Copied the manual revival command to "
-                        + "your clipboard. Paste it in a terminal."
+                        "Couldn't open \(name) here. The command that starts it by hand "
+                        + "is on your clipboard. Paste it in a terminal."
                         + (worthRetrying ? " Or tap it again." : ""))
                 }
             }
@@ -2441,12 +2435,12 @@ extension AppDelegate {
             }
             self.hud.showResult(
                 (pid == nil
-                 ? "\(name) didn't start; its process is gone."
+                 ? "\(name) didn't start."
                  : "\(name) is up but hasn't started. It's waiting on this:")
                 + (screen.isEmpty ? "" : " " + screen)
                 + (opened || pid == nil ? ""
-                   : " I couldn't open its terminal; the manual revival "
-                     + "command is on your clipboard."),
+                   : " I couldn't open its terminal; the command that starts "
+                     + "it by hand is on your clipboard."),
                 about: (sessionId: sessionId, pid: pid, label: name))
         }
     }

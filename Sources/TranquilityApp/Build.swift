@@ -759,91 +759,81 @@ extension StatusHUD {
         agentGrid.isHidden = true
         launchRow.isHidden = true; directoryRow.isHidden = true
 
-        pastList = PastAgentsList(width: Self.gridWidth, height: 420)
-        pastList.isHidden = true
-        // One tap, the row's own verb. Dead comes back; live is picked up.
-        //
-        // Ruled 19 Aug, on a click that jumped him to a terminal he had not
-        // asked for: *"when I click on an idle agent … it should turn the lamp
-        // on, open the agent card. Because it's alive, clicking on it obviously
-        // means I want it to be alive. It doesn't need to go to it — maybe
-        // that's a right-click behaviour."* So GO TO AGENT moved to the menu,
-        // where END SESSION already lives, and the tap now does the two things
-        // picking a session up means: it lights the lamp, which is what puts
-        // the row back on the grid, and it opens the agent's card.
-        //
-        // Order matters. The switch is written BEFORE the card is asked for,
-        // so the repaint the card triggers already knows this row is on.
-        //
-        // AMBER GOES TO THE TERMINAL (ruled 15 Sep 2026). Measured at 13:20
-        // that day: a session sat amber since 13:17, the grid's twenty slots
-        // were full of green, so it was listed here; the tap opened its card,
-        // and there was nothing the card could do about an amber. The grid's
-        // own tap has sent amber to the terminal since 18 Aug, and Discuss
-        // has since 9 Sep; this list was the one door that still read a lamp
-        // that says "needs you" as "read me". Robert: *"Any amber session
-        // should go to terminal on click. It shouldn't open the card. This
-        // means it needs you."* The 19 Aug ruling above is untouched for the
-        // rows it was about: green and quiet still pick up and open the card.
-        pastList.onPick = { [weak self] row, revivable in
-            guard let self else { return }
-            let id = row.id, lamp = row.lamp
-            // The row's own name: an agent found by search may be on neither
-            // face's row list, and its receipt should not read as an id.
-            let name = row.name
-            onBreadcrumbHome?()
-            guard !revivable else { onRevive?(id, name); return }
-            // The door for amber, and for a row that has never finished a
-            // turn (21 Sep): the same two cases the grid sends to the agent,
-            // through the same fact. A card for a session with nothing
-            // recorded found nothing and returned to the grid in silence.
-            if lamp == .fault || !row.hasRecordedTurn {
-                Track.record("row_clicked", ["action": "gotoagent", "agent_id": Track.hash(id),
-                                             "lamp": .token(lamp.trackName), "face": "past_agents"])
-                onGoToSession?(id)
-                return
-            }
-            Track.record("row_clicked", ["action": "announce", "agent_id": Track.hash(id),
-                                         "lamp": .token(lamp.trackName), "face": "past_agents"])
-            onRestoreLamp?(id)
-            onPickWaiting?(id)
+        searchList = AgentSearchList(width: Self.gridWidth, height: 420)
+        searchList.isHidden = true
+        // One tap, through the panel's one tap function, so an answer to a
+        // search does what the same agent's row does on the grid: the card
+        // for a row with a turn to read, the agent for amber (15 Sep) and for
+        // a row with nothing recorded (21 Sep). A row whose lamp is off has
+        // its lamp turned on first (19 Aug).
+        searchList.onPick = { [weak self] row in
+            self?.rowPicked(row, face: "search")
         }
-        // The lamp, on this face too, and through the same function — so the
-        // dot means one thing wherever you meet it (ruled 18 Aug).
-        pastList.onLamp = { [weak self] row in
+        // The lamp, through the same function as the grid's, so the dot means
+        // one thing wherever you meet it (ruled 18 Aug). The search closes
+        // first: its answers are not repainted, and a lamp that changed
+        // behind a row that did not would be the panel disagreeing with
+        // itself.
+        searchList.onLamp = { [weak self] row in
             guard let self else { return }
-            // Home first in both cases, and for the same reason: the click's
-            // whole point is that the row leaves this face. Staying on a list
-            // to watch a row disappear from it is the panel showing you the
-            // bookkeeping instead of the result.
             onBreadcrumbHome?()
-            switch SessionRow.lampAction(for: row, on: .list) {
+            switch SessionRow.lampAction(for: row) {
             case .turnOn: onRestoreLamp?(row.id)
-            case .revive: onRevive?(row.id, row.name)
-            case .turnOff:
-                Permissions.log("list: row \(row.id.prefix(8)) asked for turnOff "
-                    + "in the list — the face and the verb have come apart")
+            case .turnOff: onClearLamp?(row.id)
             }
         }
-        pastList.onGoTo = { [weak self] id in
-            guard let self else { return }
-            onBreadcrumbHome?()
-            onGoToSession?(id)
-        }
-        pastList.onTerminate = { [weak self] id, name in
-            self?.onTerminateSession?(id, name)
-        }
+        searchList.menuFor = { [weak self] row in self?.rowMenu(for: row) }
         // How search is used, never what was searched for: the words are the
         // person's own and stay on this machine.
-        pastList.onSearched = { results, order, milliseconds in
-            Track.record("past_agents_searched", [
+        searchList.onSearched = { results, order, milliseconds in
+            Track.record("agents_searched", [
                 "results": .int(results), "order": .token(order.rawValue),
                 "milliseconds": .int(milliseconds)])
         }
-        pastList.onFilterChanged = { [weak self] in
-            guard let self, case .pastAgents = state else { return }
-            hintLabel.stringValue = pastList.summary
+        searchList.onFilterChanged = { [weak self] in
+            guard let self, case .searching = state else { return }
+            // The rows give way to the answers, or come back: a new face of
+            // the same state, so the whole face is painted again.
+            render()
         }
+
+        // The one list (ruling 6, 30 Nov 2026). Every agent is a row in this
+        // document: lamps on first, lamps off below, and the window scrolls.
+        // Overlay scrollers, as the old list had: no reserved gutter, and the
+        // indicator fades when it is not needed.
+        gridDoc = FlippedStack()
+        gridDoc.orientation = .vertical
+        gridDoc.alignment = .leading
+        gridDoc.spacing = 0
+        gridDoc.translatesAutoresizingMaskIntoConstraints = false
+        gridScroll = NSScrollView()
+        gridScroll.translatesAutoresizingMaskIntoConstraints = false
+        gridScroll.drawsBackground = false
+        gridScroll.hasVerticalScroller = true
+        gridScroll.scrollerStyle = .overlay
+        gridScroll.autohidesScrollers = true
+        gridScroll.horizontalScrollElasticity = .none
+        gridScroll.documentView = gridDoc
+        gridScrollHeight = gridScroll.heightAnchor.constraint(equalToConstant: 0)
+        NSLayoutConstraint.activate([
+            gridScroll.widthAnchor.constraint(equalToConstant: Self.gridWidth),
+            gridScrollHeight,
+            gridDoc.widthAnchor.constraint(equalToConstant: Self.gridWidth),
+        ])
+        // A finger on the list holds the repaint: taking the scroll view out
+        // of its stack to rebuild the rows would end the gesture under it.
+        // And the row under a still pointer changes without any mouse event,
+        // so the hover is let go while the list moves and asked again after.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(gridScrollBegan),
+            name: NSScrollView.willStartLiveScrollNotification, object: gridScroll)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(gridScrollEnded),
+            name: NSScrollView.didEndLiveScrollNotification, object: gridScroll)
+        gridScroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(gridScrollMoved),
+            name: NSView.boundsDidChangeNotification, object: gridScroll.contentView)
         waitingRows = NSStackView()
         waitingRows.orientation = .vertical
         waitingRows.alignment = .leading
@@ -868,7 +858,7 @@ extension StatusHUD {
         // 26 Sep. Hands-free is a mode, not a face; its one indicator outranks
         // every face and is baselined by `managerOn` alone (render()).
         let stack = NSStackView(views: [managerOrb, backButton, stateLabel, titleLabel,
-                                        waitingRows, pastList, bodyLabel,
+                                        searchList, waitingRows, bodyLabel,
                                         stripRule, stripLabel, trayRow, gridFooter,
                                         countdownBar, micRow, meter,
                                         settingsTabs, agentGrid, launchRow, directoryRow,
@@ -986,22 +976,22 @@ extension StatusHUD {
         // gear. Ruled 12 Aug — the separate "‹ Back" button above the placard
         // made the list two rows deep where the grid is one, and the two faces
         // stopped rhyming.
-        pastBackButton = ConsoleButton(
+        searchBackButton = ConsoleButton(
             image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!
                 .withSymbolConfiguration(.init(pointSize: 12, weight: .medium))!,
             target: self, action: #selector(backTapped))
-        pastBackButton.isBordered = false
-        pastBackButton.restingInk = StateLegend.Lens.chrome.color
-        pastBackButton.translatesAutoresizingMaskIntoConstraints = false
-        pastBackButton.isHidden = true
-        background.addSubview(pastBackButton)
+        searchBackButton.isBordered = false
+        searchBackButton.restingInk = StateLegend.Lens.chrome.color
+        searchBackButton.translatesAutoresizingMaskIntoConstraints = false
+        searchBackButton.isHidden = true
+        background.addSubview(searchBackButton)
         NSLayoutConstraint.activate([
-            pastBackButton.widthAnchor.constraint(equalToConstant: 26),
-            pastBackButton.heightAnchor.constraint(equalToConstant: 26),
-            pastBackButton.centerYAnchor.constraint(equalTo: gearButton.centerYAnchor),
-            pastBackButton.leadingAnchor.constraint(
+            searchBackButton.widthAnchor.constraint(equalToConstant: 26),
+            searchBackButton.heightAnchor.constraint(equalToConstant: 26),
+            searchBackButton.centerYAnchor.constraint(equalTo: gearButton.centerYAnchor),
+            searchBackButton.leadingAnchor.constraint(
                 equalTo: background.leadingAnchor,
-                constant: StatusHUD.contentColumn - pastBackButton.inkOverhang.leading),
+                constant: StatusHUD.contentColumn - searchBackButton.inkOverhang.leading),
         ])
         NSLayoutConstraint.activate([
             collapseButton.centerYAnchor.constraint(equalTo: gearButton.centerYAnchor),

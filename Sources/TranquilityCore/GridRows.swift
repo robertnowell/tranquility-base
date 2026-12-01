@@ -650,16 +650,6 @@ public extension GridAssembler {
                 aux: Self.remoteAux(bucket: bucket, request: request, silent: silent,
                                     id: agent.id),
                 lamp: Self.lamp(for: bucket),
-                // False because nothing archived reaches this band YET, not
-                // because remote agents cannot be revived. They can: crobot's
-                // own source says an archived task "stays listed, keeps its
-                // archived transcript, and can resume onto a fresh sandbox"
-                // (gateway/src/task-archive.ts:13), and `CrobotProvider.mine`
-                // filters `archived` out of the list entirely. When that filter
-                // lifts, this becomes a provider capability and never a
-                // constant — a declared capability nothing reads is worse than
-                // no capability (provider seam, rule 5).
-                revivable: false,
                 read: read,
                 detail: Self.remoteDetail(request: request, silent: silent, agent: agent),
                 harness: agent.provider,

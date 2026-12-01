@@ -348,7 +348,10 @@ final class GridRowView: NSControl, NSTextFieldDelegate {
     /// pointer feedback rather than as a state; if it ever reads as ambiguous,
     /// the answer is an underline — a shape rather than a tier, which is what
     /// the card title already does at the top of the ramp.
+    private(set) var isHovered = false
+
     func setHovered(_ on: Bool) {
+        isHovered = on
         let color = on ? StateLegend.hovered(restingName) : restingName
         nameLabel.textColor = color
         Self.paintName(nameLabel, color: color)

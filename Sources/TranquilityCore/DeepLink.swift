@@ -51,10 +51,10 @@ public enum DeepLink {
     ///
     /// So the row decides. `SessionRow.action(for:)` is the grid's own rule,
     /// and this maps its answer onto the deep link's outcomes one for one:
-    /// green announces, every other live lamp opens the terminal, a proven-
-    /// dead row with its directory still there revives, and an unlit row the
-    /// probe could not vouch for refuses out loud, exactly as the grid's tap
-    /// does. A session with no row at all (out of the scan window, headless,
+    /// green announces, amber opens the terminal, and a remote row with no
+    /// door refuses out loud, exactly as the grid's tap does. A row never
+    /// says whether a process exists (ruling 6, 30 Nov 2026): the act starts
+    /// one. A session with no row at all (out of the scan window, headless,
     /// or never on this Mac) keeps the 7 Sep fallback: a recorded turn is
     /// still a card worth reading, and nothing recorded is the invitation.
     public enum DiscussDestination: Equatable {
@@ -66,7 +66,6 @@ public enum DeepLink {
         case agentShell(String, directory: String)
         /// The agent's own pane on this app's tmux socket.
         case agentPane(String)
-        case revive
         case refused
         case invitation
     }
@@ -96,7 +95,10 @@ public enum DeepLink {
         case .openPage(let url): return .agentPage(url)
         case .openShell(let command, let directory): return .agentShell(command, directory: directory)
         case .attachPane(let name): return .agentPane(name)
-        case .revive:    return .revive
+        // A turn that a restart stopped (ruling 4). Discuss is not the tap:
+        // it must not continue the turn by itself. It opens what there is to
+        // read, or the agent, and Go to Agent starts the process.
+        case .continueTurn: return hasCompletedTurn ? .conversationCard : .agentTerminal
         case .none?:     return .refused
         case nil:        return hasCompletedTurn ? .conversationCard : .invitation
         }

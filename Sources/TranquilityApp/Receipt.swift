@@ -64,35 +64,16 @@ extension StatusHUD {
         case sending(String)
         case sent
         case queued
-        /// Tapping a row whose session has exited. A receipt rather than a card
-        /// for the same reason a send is: it is an event, not state, and a
-        /// Terminal window is about to appear and say the rest.
-        case reviving(String)
-        /// The resume actually completed. Added 23 Aug: `.reviving`'s own doc
-        /// comment says "a Terminal window is about to appear and say the
-        /// rest" — true when revive opened an AppleScript/Terminal.app
-        /// window, false since revive moved onto `resumeTmux` (7325876):
-        /// nothing visible appears any more, so a success that never updates
-        /// the chip reads identically to one that hung, and the chip's own
-        /// 12s ceiling fires and logs "timed out on screen" on EVERY revive,
-        /// successful or not — caught live, 23 Aug, on a resume that had in
-        /// fact already fully settled by the time the chip gave up on it.
-        case revived(String)
-        /// The refusal that keeps the app alive. Between the last grid refresh
-        /// and the tap, the session came back on its own — resuming it now
-        /// would put two processes under one id, which crashed the app twice.
-        case alreadyAwake
-        /// The switch was thrown and the session did NOT come back, for a
-        /// reason that is not "it was already running".
-        ///
-        /// Split out of `alreadyAwake` on 18 Aug. That case was carrying three
-        /// different outcomes — live, directory gone, liveness unprovable — and
-        /// telling you the same thing about all of them, so two thirds of the
-        /// time the panel's only word on the subject was false. Tolerable while
-        /// revive lived behind a hover verb; not tolerable now that the lamp is
-        /// the switch, because a switch that lies about why it did nothing is
-        /// worse than one that does nothing.
-        case notRevived(String)
+        /// Go to Agent on an agent whose process has to start first. The chip
+        /// says what the user asked for, opening, and never how it is done:
+        /// a row and a chip do not show whether a process exists (ruling 6,
+        /// 30 Nov 2026). It read "RESUMING" until that day.
+        case opening(String)
+        /// It is open. Without this the chip's 12 s ceiling fired on every
+        /// start, successful or not (23 Aug).
+        case opened(String)
+        /// It did not open, and why, in a few words.
+        case notOpened(String)
         /// A folder change on the grid, with the way back: "MOVED TO MIRAI ·
         /// UNDO". It was a row at the top of the grid for one deploy, and every
         /// row beneath jumped down to make room for it (29 Sep, "it moves all
@@ -100,12 +81,12 @@ extension StatusHUD {
         /// this is one of them: a new receipt replaces it, never overlaps it.
         case folderChange(String)
 
-        /// Green is for a thing that landed. Reviving is in flight, and a
+        /// Green is for a thing that landed. Opening is in flight, and a
         /// refusal did not land at all.
         var landed: Bool {
             switch self {
-            case .sent, .queued, .revived, .folderChange: return true
-            case .sending, .reviving, .alreadyAwake, .notRevived: return false
+            case .sent, .queued, .opened, .folderChange: return true
+            case .sending, .opening, .notOpened: return false
             }
         }
 
@@ -113,25 +94,24 @@ extension StatusHUD {
         /// outcome ever replaces it. A refusal is an outcome already.
         var inFlight: Bool {
             switch self {
-            case .sending, .reviving: return true
-            case .sent, .queued, .revived, .alreadyAwake, .notRevived, .folderChange: return false
+            case .sending, .opening: return true
+            case .sent, .queued, .opened, .notOpened, .folderChange: return false
             }
         }
 
         var text: String {
             switch self {
-            case .reviving(let target):
+            case .opening(let target):
                 let name = target.count > 18
                     ? target.prefix(17).trimmingCharacters(in: .whitespaces) + "…"
                     : target
-                return "↺ \(name.uppercased()) · RESUMING"
-            case .revived(let target):
+                return "\(StateLegend.Glyph.routing) \(name.uppercased()) · OPENING"
+            case .opened(let target):
                 let name = target.count > 18
                     ? target.prefix(17).trimmingCharacters(in: .whitespaces) + "…"
                     : target
-                return "✓ \(name.uppercased()) · RESUMED"
-            case .alreadyAwake: return "ALREADY RUNNING"
-            case .notRevived(let why): return "↺ \(why.uppercased())"
+                return "✓ \(name.uppercased()) · OPEN"
+            case .notOpened(let why): return "\(StateLegend.Glyph.needsYou) \(why.uppercased())"
             case .sending(let target):
                 // The chip shares the top band with the placard and the gear;
                 // a long callsign would run into both.

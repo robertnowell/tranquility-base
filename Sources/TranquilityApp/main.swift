@@ -718,7 +718,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let outcome = AgentStart.ensureRunningJoining(sessionId: id, unasked: true) {
                         Task { @MainActor [weak self] in
                             guard let self else { return }
-                            self.hud.showReceipt(.reviving(self.describe(session: id).label))
+                            self.hud.showReceipt(.sending(self.describe(session: id).label))
                         }
                     }
                     AgentStartRecord.record(outcome, via: .reply, sessionId: id)
@@ -1036,6 +1036,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // topic with no count change at all. Asked of the HUD, which
                 // records every paint whoever made it — the tick's own copy of
                 // "what I last drew" missed every other painter (14 Sep).
+                // The search field is open over the grid: the rows under it
+                // stay true, and nothing takes the stage from a search.
+                if case .searching = self.hud.state, self.hud.gridNeedsRepaint(rows) {
+                    self.hud.refreshGridWhileSearching(rows)
+                }
                 if self.hud.canSurfaceAmbiently,
                    arrived || self.hud.gridNeedsRepaint(rows) {
                     if arrived {
@@ -1262,7 +1267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wireSavedAccountActions()
         hud.onManagerToggle = { [weak self] in self?.toggleManagerMode() }
         hud.managerAvailable = ManagerConfig.webrtc() != nil || ManagerConfig.availability() != .unset
-        hud.onRevive = { [weak self] id, name in self?.revive(id, name: name) }
+        hud.onContinueTurn = { [weak self] id, name in self?.continueStoppedTurn(id, name: name) }
         // Ruled 13 Aug on the Past Agents face, moved to the grid 16 Aug: the
         // right-click ends the session. SIGTERM first — a Claude session dies
         // clean and stays resumable — escalating only if it has to, and never
@@ -1296,6 +1301,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 return
             }
+            // END SESSION ALSO TURNS THE LAMP OFF (30 Nov 2026). A row does not
+            // show whether a process exists (ruling 6), so ending the process
+            // alone would change nothing the user can see, and a control that
+            // changes nothing reads as broken. The lamp goes off first, so
+            // the row has moved before the process has finished ending, and
+            // it goes off for an agent that had no process to end as well.
+            if let coordinator = self?.coordinator,
+               let target = try? coordinator.waiting().first(where: { $0.sessionId == id }) {
+                try? coordinator.dismiss(sessionId: id, through: target.latestId)
+            }
+            LampSwitch.turnOff(id)
             Task.detached {
                 // `agents` alone made this a permanent no-op for a live Codex
                 // session (26 Aug) — logged "already gone" and refused to
@@ -1359,9 +1375,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await MainActor.run { self?.refreshGridAfterTerminate() }
             }
         }
-        hud.onOpenPastAgents = { [weak self] in self?.openPastAgents() }
-        // A live session does not need reviving — it needs finding, which is
-        // the same door the card's GO TO AGENT opens.
+        hud.onOpenSearch = { [weak self] in self?.openSearch() }
+        // The same door the card's GO TO AGENT opens. It starts the agent's
+        // process first when it has none.
         hud.onGoToSession = { [weak self] id in self?.goToSession(id) }
         hud.onOpenShell = { [weak self] command, directory in self?.openShell(command, in: directory) }
         hud.onAttachPane = { [weak self] name in self?.attachPane(name) }
@@ -1625,7 +1641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // the user is switching off the SESSION. Both, or a green row you
             // just filed sits there quietly, still on the panel.
             LampSwitch.turnOff(id)
-            Permissions.log("lamp: switched off \(id.prefix(8)) — filed to past agents")
+            Permissions.log("lamp: switched off \(id.prefix(8))")
             Track.record("lamp_switched_off", ["agent_id": Track.hash(id), "via": "click"])
             self.showIdleGrid()
         }
@@ -1635,8 +1651,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // announce. It is a line in a file and a repaint.
         hud.onRestoreLamp = { [weak self] id in
             LampSwitch.turnOn(id)
-            Permissions.log("lamp: switched on \(id.prefix(8)) — back on the grid")
-            Track.record("lamp_switched_on", ["agent_id": Track.hash(id), "via": "past_agents"])
+            Permissions.log("lamp: switched on \(id.prefix(8))")
+            Track.record("lamp_switched_on", ["agent_id": Track.hash(id), "via": "click"])
             self?.showIdleGrid()
         }
         hud.onLeaveSettings = { [weak self] in
@@ -2049,31 +2065,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // useless for "does a Codex row have a name today". Added 30 Aug after
         // shipping a name fix that could only be checked by asking Robert to
         // look at his own screen.
-        // Past Agents from live data, same reason as --live-grid-shot: the
-        // question "is a given Codex session in this list today" cannot be
-        // answered by a fixture.
-        if let i = CommandLine.arguments.firstIndex(of: "--past-agents-shot"),
+        // The search field over the live grid, same reason as
+        // --live-grid-shot: a fixture cannot answer a question about today.
+        if let i = CommandLine.arguments.firstIndex(of: "--search-shot"),
            i + 1 < CommandLine.arguments.count {
-            // The grid first, which is what builds the panel. Going straight
-            // to Past Agents crashes on an unbuilt `pastList`, and it is also
-            // not a path a person can take: you are always on the grid before
-            // you press PAST AGENTS.
+            // The grid first, which is what builds the panel, and the only
+            // path a person can take: you are on the grid before you search.
             showIdleGrid()
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-            // Long enough for the archive walk to land. `discoverIfScanned`
-            // returns nothing on a cold cache by design, and a fresh instance
-            // photographed a second in shows "0 sessions" for that reason
-            // alone, which would read as a bug in the list.
             if !CommandLine.arguments.contains("--cold") {
                 SessionDiscovery.warm()
             }
-            openPastAgents()
+            openSearch()
             RunLoop.current.run(until: Date().addingTimeInterval(1.5))
-            openPastAgents()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
             if let png = hud.poseSnapshot() {
                 try? png.write(to: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
-                Permissions.log("past-agents-shot: wrote \(CommandLine.arguments[i + 1])")
+                Permissions.log("search-shot: wrote \(CommandLine.arguments[i + 1])")
             } else {
                 Permissions.log("past-agents-shot: nothing rendered")
             }
@@ -2505,7 +2512,7 @@ if CommandLine.arguments.contains("--selftest-capture-diagnostics") {
 if CommandLine.arguments.contains("--selftest-past-search") {
     let probeApplication = NSApplication.shared
     Task { @MainActor in
-        let passed = await PastAgentsSearchDrill.run()
+        let passed = await AgentSearchDrill.run()
         exit(passed ? 0 : 1)
     }
     probeApplication.run()

@@ -38,7 +38,7 @@ extension AppDelegate {
                 let kept = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 // No dash: the house copy rule refuses one in anything a person
                 // reads, and the audit is right to. Two clauses, one full stop.
-                lastStatusLine = kept ? "That agent is gone. Your words are kept."
+                lastStatusLine = kept ? "Couldn't find that agent. Your words are kept."
                                       : "nothing to send"
                 Permissions.log(kept
                     ? "\(provider) send: \(text.count) chars had nowhere to go (session not known); kept in unsent-text.log"

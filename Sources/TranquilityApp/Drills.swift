@@ -237,11 +237,11 @@ extension StatusHUD {
     }
 
     func terminateDrill() {
-        func row(_ id: String, _ lamp: Lamp,
-                 revivable: Bool = false,
-                 harness: String = ClaudeCodeAdapter().id) -> SessionRow {
-            SessionRow(id: id, name: "agent-\(id)", aux: id,
-                                   lamp: lamp, revivable: revivable, harness: harness)
+        func row(_ id: String, _ lamp: Lamp, off: Bool = false,
+                 harness: String = ClaudeCodeAdapter().id,
+                 door: SessionRow.Door = .terminal) -> SessionRow {
+            SessionRow(id: id, name: "agent-\(id)", aux: id, lamp: lamp,
+                       switchedOff: off, harness: harness, door: door)
         }
         let rows = [
             // `busy` rather than `running` for the third live row: an IDLE
@@ -250,8 +250,11 @@ extension StatusHUD {
             row("ready", .ready), row("working", .working),
             row("codex", .working, harness: CodexAdapter().id),
             row("fault", .fault),
-            row("exited", .unlit, revivable: true),   // REVIVE's row: no kill
-            row("unproven", .unlit),                  // liveness unknown: no kill
+            // The same menu with the lamp off: a row never shows whether a
+            // process exists (ruling 6, 30 Nov 2026).
+            row("off", .running, off: true),
+            // A remote row with no pane and no page has nowhere to go.
+            row("nodoor", .working, door: SessionRow.Door.none),
         ]
         // A fixed roster, so the drill measures the menu and not which
         // binaries this Mac happens to have. Three agents, the source's own
@@ -264,18 +267,18 @@ extension StatusHUD {
         }
         showIdle(rows: rows)
         let menus = Dictionary(uniqueKeysWithValues: gridRowsForTesting)
-        let liveCarry = ["ready", "working", "codex", "fault"]
+        let liveCarry = ["ready", "working", "codex", "fault", "off"]
             .allSatisfy { menus[$0] == true }
-        let deadDoNot = ["exited", "unproven"].allSatisfy { menus[$0] == false }
+        let deadDoNot = menus["nodoor"] == false
         let everyRowDrawn = rows.allSatisfy { menus[$0.id] != nil }
-        let items = (waitingRows.arrangedSubviews.compactMap { $0 as? GridRowView }
+        let items = (shownGridRowViews
             .first { $0.identifier?.rawValue == "ready" }?.menu?.items) ?? []
         // The menu names its target, because the name IS the confirmation.
         let titles = items.map(\.title)
         let named = titles.last ?? ""
         let choices = items.indices.contains(1) ? (items[1].submenu?.items ?? []) : []
         let choiceTitles = choices.map(\.title)
-        let codexChoices = (waitingRows.arrangedSubviews.compactMap { $0 as? GridRowView }
+        let codexChoices = (shownGridRowViews
             .first { $0.identifier?.rawValue == "codex" }?.menu?.items
             .first { $0.title == "Continue work with" }?.submenu?.items.map(\.title)) ?? []
         let priorContinue = onContinueWork
@@ -290,8 +293,8 @@ extension StatusHUD {
 
         SelfTest.report("terminate", [
             ("everyRowDrawn", everyRowDrawn),
-            ("liveRowsCarryIt", liveCarry),
-            ("deadRowsDoNot", deadDoNot),
+            ("everyRowWithADoorCarriesIt", liveCarry),
+            ("aRowWithNoDoorDoesNot", deadDoNot),
             ("goToAgentIsFirst", titles.first == "Go to agent"),
             ("continueWorkIsASubmenu",
              titles.dropFirst().first == "Continue work with" && !choices.isEmpty),
@@ -379,49 +382,30 @@ extension StatusHUD {
         ])
     }
 
-    /// Quiet rows sink, and the active band keeps the order it arrived in.
+    /// How tall the list's window is (ruling 6, 30 Nov 2026). Every agent is a
+    /// row in the list, and this is how much of the list shows at once.
     ///
-    /// The ordering itself is a pure function on an array, so the interesting
-    /// half is not "does idle go last" — it is that nothing ELSE moves. The
-    /// bands feeding it are recency-ordered, and a partition that quietly
-    /// reshuffled ties would spend that ordering without any visible symptom.
-    /// So the drill checks positions, not just the tail.
-    /// The panel breathes with live work, and with nothing else.
-    ///
-    /// Ruled 12 Aug: "it's your top eight or all the active sessions, whichever
-    /// is larger", where active means green, blue or amber. The failure this
-    /// guards is the panel growing for sessions that are merely alive, or for
-    /// dead ones — which would make its height a measure of how long the
-    /// machine has been on rather than of how much is happening.
+    /// Until that day the number was how many rows the grid drew, and the
+    /// rest went to a second screen. The screen is still the limit, and the
+    /// floor still holds on a quiet panel: rows whose lamp is off fill it.
     func elasticGridDrill() {
-        func row(_ id: String, _ lamp: Lamp) -> SessionRow {
-            SessionRow(id: id, name: id, aux: id, lamp: lamp)
-        }
-        // A generous screen, so the ceiling rather than the arithmetic decides.
         let big = NSScreen.main
-        let quiet = (0..<30).map { row("q\($0)", .running) }
-        let dead = (0..<30).map { row("d\($0)", .unlit) }
-        let busy = (0..<14).map { row("a\($0)", .working) } + quiet
-        let swamped = (0..<40).map { row("a\($0)", .ready) }
+        let h = GridRowView.height
+        let most = CGFloat(Self.gridRowCapacity(screen: big)) * (h + 1)
+        let floor = CGFloat(Self.gridRowFloor) * h
 
         SelfTest.report("elasticGrid", [
-            ("quietDoesNotGrowIt",
-             Self.gridRowsShown(quiet, screen: big) == Self.gridRowFloor),
-            ("deadDoesNotGrowIt",
-             Self.gridRowsShown(dead, screen: big) == Self.gridRowFloor),
-            ("emptyStaysAtTheFloor",
-             Self.gridRowsShown([], screen: big) == Self.gridRowFloor),
-            ("activeGrowsIt", Self.gridRowsShown(busy, screen: big) == 14),
-            ("neverBelowTheFloor",
-             Self.gridRowsShown([row("a", .ready)], screen: big) == Self.gridRowFloor),
-            // The regression that shipped 18 Aug: folding the switch into the
-            // height collapsed the floor. The height must not know about
-            // filed rows; the SLICE must.
-            ("filedRowsDoNotShortenTheFloor",
-             Self.gridRowsShown([row("f", .running)].map { $0.switchedOffCopy() },
-                                screen: big) == Self.gridRowFloor),
+            ("everyLampThatIsOnShows",
+             Self.gridWindowHeight(on: 14 * h, off: 30 * h, screen: big) == min(most, 14 * h)),
+            ("aQuietPanelFillsToTheFloor",
+             Self.gridWindowHeight(on: 2 * h, off: 30 * h, screen: big) == floor),
+            ("allOffStillHasAWindow",
+             Self.gridWindowHeight(on: 0, off: 30 * h, screen: big) == floor),
+            ("neverTallerThanTheList",
+             Self.gridWindowHeight(on: h, off: 2 * h, screen: big) == 3 * h),
+            ("emptyIsEmpty", Self.gridWindowHeight(on: 0, off: 0, screen: big) == 0),
             ("clampedByTheScreen",
-             Self.gridRowsShown(swamped, screen: big) <= Self.gridRowCapacity(screen: big)),
+             Self.gridWindowHeight(on: 60 * h, off: 0, screen: big) == most),
             ("capacityIsSane",
              (Self.gridRowFloor...Self.gridRowCeiling)
                 .contains(Self.gridRowCapacity(screen: big))),
@@ -429,9 +413,7 @@ extension StatusHUD {
             // is the whole point of computing capacity rather than picking one.
             ("capacityFitsTheScreen", {
                 guard let big else { return true }
-                let rows = CGFloat(Self.gridRowCapacity(screen: big))
-                    * (GridRowView.height + 1)
-                return rows + 153 <= big.visibleFrame.height - 32
+                return most + 153 <= big.visibleFrame.height - 32
             }()),
         ])
     }
@@ -517,163 +499,86 @@ extension StatusHUD {
         ])
     }
 
-    /// The list face: the one surface that scrolls, and the only one that may.
+    /// Search is a field over the grid, never a screen (ruling 6, 30 Nov
+    /// 2026: "we want to get rid of the past agents screen. Completely, and
+    /// now we just scroll in our grid.").
     ///
-    /// Two properties carry it. The verb has to match the row — offering
-    /// REVIVE on a session that is still running is how the app crashed twice
-    /// — and searching must preserve those actions. Ranked filtering and
-    /// asynchronous completion are exercised by PastAgentsSearchDrill.
-    func pastAgentsDrill() {
-        func item(_ id: String, _ name: String, live: Bool, cwd: String)
-            -> PastAgentsList.Item {
-            PastAgentsList.Item(
-                row: SessionRow(
-                    id: id, name: name, aux: SessionRow.shortId(id),
-                    lamp: live ? .running : .unlit, revivable: !live),
-                revivable: !live,
-                haystack: [name, id, cwd].joined(separator: " ").lowercased())
+    /// With no words in the field the grid's own rows stay where they are.
+    /// With words, the answers take their place. The field takes the
+    /// keyboard and gives it back, as the old list's filter did.
+    func searchOverGridDrill() {
+        func row(_ id: String, _ lamp: Lamp, off: Bool = false) -> SessionRow {
+            SessionRow(id: id, name: id, aux: id, lamp: lamp, switchedOff: off,
+                       hasRecordedTurn: true)
         }
-        // The last one is the row that broke: a stopped session puts its REASON
-        // in the right column instead of an id, and a reason is a sentence.
-        let stallReason = "silent for 24h, nothing written since it started this"
-        let stalled = PastAgentsList.Item(
-            row: SessionRow(
-                id: "9f0c2b71-4444", name: "Blankshirts Mailchimp audit",
-                aux: stallReason, lamp: .unlit, revivable: true,
-                detail: stallReason),
-            revivable: true,
-            haystack: "blankshirts mailchimp audit")
-        // And the row that broke NEXT: a title long enough to want the whole
-        // width. Before the column was fixed it took it, and the time — the
-        // one thing this face exists to say — rendered at zero points.
-        let longTitled = PastAgentsList.Item(
-            row: SessionRow(
-                id: "6d1a77e0-5555",
-                name: "Back to School 2026 Mailchimp email campaign for Blankshirts",
-                aux: SessionRow.shortId("6d1a77e0-5555"), lamp: .unlit, revivable: true),
-            revivable: true, haystack: "back to school",
-            aux: "88m ago")
-        let items = [
-            item("a285f0a9-1111", "Plan Mirai campaign", live: false, cwd: "/tmp/kopi"),
-            item("c53ce6f5-2222", "Review PR", live: true, cwd: "/tmp/kopi"),
-            item("381c643c-3333", "Compare apartments", live: false, cwd: "/tmp/home"),
-            stalled,
-            longTitled,
-        ]
-        showPastAgents(items: items)
-        let entered = state == .pastAgents
-        let scrolls = pastList.subviews.contains { $0 is NSScrollView }
-        // The right column says WHICH session or WHY it stopped, and nothing
-        // else. The id half is the original claim — the row and the log name
-        // the same session two different ways — and the reason half is the
-        // 16 Aug exception, which this drill did not know about until a stalled
-        // row was added to its sample and turned it red (19 Aug).
-        let idsMatch = items.allSatisfy {
-            $0.row.aux == SessionRow.shortId($0.row.id) || $0.row.aux == $0.row.detail
-        }
+        let rows = [row("s-on", .ready), row("s-off", .running, off: true)]
+        let items = rows.map { AgentSearchList.Item(row: $0, haystack: $0.name) }
+        func ids() -> [String] { shownGridRowViews.compactMap { $0.identifier?.rawValue } }
+
+        showIdle(rows: rows)
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let before = ids()
+        showSearch(rows: rows, searchable: items)
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let entered: Bool = { if case .searching = state { return true }; return false }()
         let tookKeyboard = panel?.acceptsKey == true
-        // The name holds its column against a sentence in the right one.
-        //
-        // Asserted as a WIDTH, because the name was set correctly the whole
-        // time — `displayName` had already resolved "Blankshirts Mailchimp
-        // audit" — and Auto Layout then rendered it at zero points, so every
-        // assertion about the string would have passed while the row on screen
-        // named no agent at all (screenshot, 19 Aug). Half the row is the
-        // claim: the reason is capped at `auxFraction` (0.38), so the name can
-        // never be the thing that loses.
-        panel?.contentView?.layoutSubtreeIfNeeded()
-        let nameWidths = pastList.nameWidthsForTesting
-        let stalledName = nameWidths.first { $0.id == "9f0c2b71-4444" }?.width ?? 0
-        let listWidth = pastList.frame.width
-        let stalledRowStillNamesItsAgent = stalledName > listWidth / 2
-        // The mirror claim, and the one Robert reported: the time is a FIXED
-        // column, so a title long enough to want the whole row cannot take it.
-        // Asserted as a width for the same reason — "88m ago" was set on the
-        // label the whole time and drawn at zero points.
-        let auxWidths = pastList.auxWidthsForTesting
-        let longTitleAux = auxWidths.first { $0.id == "6d1a77e0-5555" }?.width ?? 0
-        let theTimeSurvivesALongTitle = longTitleAux >= PastRowView.auxColumn
-        let everyRowKeepsItsColumn = auxWidths.allSatisfy { $0.width >= PastRowView.auxColumn }
-        // And the title yields instead, rather than being drawn over the verb.
-        let longTitleName = nameWidths.first { $0.id == "6d1a77e0-5555" }?.width ?? 0
-        let theTitleTruncatesInstead =
-            longTitleName > 0 && longTitleName <= listWidth - PastRowView.auxColumn
-        // And nothing is lost: the tooltip carries the name AND the full
-        // sentence, uncut, which is where the truncated half goes.
-        let stalledTip = SessionRow.hoverText(for: stalled.row) ?? ""
-        let theFullReasonIsReachable = stalledTip.contains(stallReason)
-            && stalledTip.contains("Blankshirts Mailchimp audit")
-        // Read WHILE the face is up. Everything below `goHomeFromPastAgents`
-        // is a fact about the grid, which is what the first version of these
-        // two accidentally asserted.
-        let backInPlacardRow = pastBackButton?.isHidden == false
+        let theRowsStay = !waitingRows.isHidden && ids() == before && before.count == 2
+        let theFieldIsUp = !searchList.isHidden && !searchList.showsResults
+        let backInPlacardRow = searchBackButton?.isHidden == false
         let noSecondBack = backButton.isHidden
-        let caretColour = pastList.caretColourForTesting
-        // A sample bigger than any screen can draw, so the split is real.
-        let sample = (0..<40).map {
-            SessionRow(id: "s\($0)", name: "s\($0)", aux: "s\($0)",
-                                   lamp: $0 < 3 ? .ready : ($0 < 30 ? .running : .unlit))
-        }
-        let drawn = Self.gridRows(sample)
-        let rest = Array(Self.pastAgents(sample))
-        let disjoint = Set(drawn.map(\.id)).isDisjoint(with: Set(rest.map(\.id)))
-        let partitioned = drawn.count + rest.count
-        // The verb follows liveness, never the other way round.
-        let verbs = items.allSatisfy { $0.revivable == ($0.row.lamp == .unlit) }
-        // The placard's text starts clear of the chevron sharing its row —
-        // measured in window space, because the two live in different parents
-        // and comparing raw minX across parents compares nothing (the original
-        // overlap shipped precisely because nothing measured this).
-        panel?.contentView?.layoutSubtreeIfNeeded()
+        let caretColour = searchList.caretColourForTesting
+        // The title's ink starts right of the back chevron, by geometry.
         let indent = (stateLabel.attributedStringValue.length > 0
             ? stateLabel.attributedStringValue.attribute(
                 .paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
             : nil)?.firstLineHeadIndent ?? 0
-        let chevronMaxX = pastBackButton.convert(pastBackButton.bounds, to: nil).maxX
+        let chevronMaxX = searchBackButton.convert(searchBackButton.bounds, to: nil).maxX
         let placardTextMinX = stateLabel.convert(stateLabel.bounds, to: nil).minX + indent
         let placardClearsChevron = placardTextMinX >= chevronMaxX - 1
-        // Terminate rides the right-click, on exactly the rows that have a
-        // process to end: live rows carry the menu, dead rows carry none.
-        let menuByRow = Dictionary(uniqueKeysWithValues: pastList.rowsForTesting)
-        let terminateFollowsLiveness = items.allSatisfy {
-            menuByRow[$0.row.id] == !$0.revivable
-        }
-        goHomeFromPastAgents()
+        let stillSaysAgents = stateLabel.attributedStringValue.string
+            .contains(StateLegend.gridStripTitle)
 
-        SelfTest.report("pastAgents", [
+        // Words in the field: the answers stand where the rows stood.
+        searchList.installSearch({ _, _, _ in [] }, opening: searchList.openingGeneration)
+        searchList.filterForTesting("anything")
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let answersTakeTheRowsPlace = searchList.showsResults && waitingRows.isHidden
+        searchList.filterForTesting("")
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let clearingBringsTheRowsBack = !searchList.showsResults && !waitingRows.isHidden
+            && ids() == before
+
+        // The lamps move while the field is open: the rows follow.
+        let moved = [row("s-on", .working), row("s-off", .running, off: true),
+                     row("s-new", .ready)]
+        refreshGridWhileSearching(moved)
+        let theRowsFollowTheLamps = ids().contains("s-new")
+
+        // Acting on a row closes the search first.
+        var home = 0, announced: [String] = []
+        let savedHome = onBreadcrumbHome, savedPick = onPickWaiting
+        onBreadcrumbHome = { home += 1 }
+        onPickWaiting = { announced.append($0) }
+        rowPicked(rows[0], face: "drill")
+        onBreadcrumbHome = savedHome; onPickWaiting = savedPick
+        goHomeFromSearch()
+
+        SelfTest.report("searching", [
             ("entersItsOwnState", entered),
-            // The filter is a text field in a panel that is normally unable to
-            // become key. Without this it renders, ignores the click, and looks
-            // broken for a reason nothing on screen explains.
-            ("takesTheKeyboardForFiltering", tookKeyboard),
+            ("theRowsStayUnderAnEmptyField", theRowsStay),
+            ("theFieldIsUp", theFieldIsUp),
+            ("takesTheKeyboard", tookKeyboard),
             ("givesTheKeyboardBack", panel?.acceptsKey == false),
-            // The caret is the one AppKit-coloured thing on this face, and the
-            // colour it reaches for by default is the WORKING lamp's blue —
-            // blinking, on a panel where blue means an agent has work in hand.
             ("caretIsNotTheWorkingLamp", caretColour != StateLegend.Palette.working),
             ("caretComesFromThePalette", caretColour == StateLegend.Palette.ink),
-            ("itIsTheFaceThatScrolls", scrolls),
-            // A stack view in a scroll view lays out from the BOTTOM unless it
-            // is flipped, so the list opened on its oldest session — which
-            // reads as a broken sort rather than as a coordinate system.
-            ("opensAtTheTop", pastList.isAtTopForTesting),
-            // The two surfaces partition one list: nothing is in both, nothing
-            // is in neither. Asserted as a split rather than as two filters,
-            // because a filter can be wrong in both directions at once.
-            ("gridAndListAreDisjoint", disjoint),
-            ("nothingIsLost", partitioned == sample.count),
-            // Its header is one row, like the grid's.
+            ("theTitleStillSaysAgents", stillSaysAgents),
             ("backSitsInThePlacardRow", backInPlacardRow),
             ("noSecondBackButton", noSecondBack),
-            ("idMatchesTheLogs", idsMatch),
-            ("stalledRowStillNamesItsAgent", stalledRowStillNamesItsAgent),
-            ("theTimeSurvivesALongTitle", theTimeSurvivesALongTitle),
-            ("everyRowKeepsItsColumn", everyRowKeepsItsColumn),
-            ("theTitleTruncatesInstead", theTitleTruncatesInstead),
-            ("theFullReasonIsReachable", theFullReasonIsReachable),
-            ("verbFollowsLiveness", verbs),
             ("placardClearsChevron", placardClearsChevron),
-            ("terminateFollowsLiveness", terminateFollowsLiveness),
+            ("answersTakeTheRowsPlace", answersTakeTheRowsPlace),
+            ("clearingBringsTheRowsBack", clearingBringsTheRowsBack),
+            ("theRowsFollowTheLamps", theRowsFollowTheLamps),
+            ("aTapClosesTheSearchFirst", home == 1 && announced == ["s-on"]),
             ("leavesCleanly", { if case .idle = state { return true }; return false }()),
         ])
     }
@@ -996,9 +901,9 @@ extension StatusHUD {
             && trayRow.compose.stringValue == "words left on the line"
         trayRow.compose.stringValue = ""
         armPaste(via: "drill")
-        showPastAgents(items: [])
+        showSearch(rows: [], searchable: [])
         let faceChangeReleases = !pasteArmed
-        goHomeFromPastAgents()
+        goHomeFromSearch()
 
         // No target, no arm: the same predicate that shows chips.
         replyTargetForDrop = { nil }
@@ -1209,9 +1114,9 @@ extension StatusHUD {
         // conversations, and a chip there would name a session the face does
         // not show.
         tray["A"] = ["/tmp/one.png"]
-        showPastAgents(items: [])
+        showSearch(rows: [], searchable: [])
         let noChipsOnTheList = trayRow.isHidden
-        goHomeFromPastAgents()
+        goHomeFromSearch()
         render()
 
         SelfTest.report("dropTray", [
@@ -1240,8 +1145,8 @@ extension StatusHUD {
         // comparator that grouped by lamp rather than partitioning would fail.
         // The closed rows are seeded in the MIDDLE for the same reason: they
         // have to sink past the quiet band, not merely past the active one.
-        let mixed = [row("w1", .working), row("i1", .running), row("d1", .unlit),
-                     row("r1", .ready), row("i2", .running), row("d2", .unlit),
+        let mixed = [row("w1", .working), row("i1", .running),
+                     row("r1", .ready), row("i2", .running),
                      row("f1", .fault), row("w2", .working)]
         let sorted = SessionRow.quietRowsLast(mixed).map(\.id)
 
@@ -1254,12 +1159,11 @@ extension StatusHUD {
         let withFiled = SessionRow.quietRowsLast(
             [SessionRow(id: "filed", name: "filed", aux: "filed",
                         lamp: .running, switchedOff: true),
-             row("d1", .unlit), row("i1", .running), row("w1", .working)]).map(\.id)
+             row("i1", .running), row("w1", .working)]).map(\.id)
 
         SelfTest.report("quietRows", [
-            ("closedLast", sorted.suffix(2) == ["d1", "d2"]),
-            ("quietAboveClosed", Array(sorted[4...5]) == ["i1", "i2"]),
-            ("filedOutranksTheDead", withFiled == ["w1", "i1", "filed", "d1"]),
+            ("quietLast", sorted.suffix(2) == ["i1", "i2"]),
+            ("aLampTurnedOffSinksBelowEveryOther", withFiled == ["w1", "i1", "filed"]),
             // RE-RULED TWICE on 14 Sep. #428 split the lit band by read-state
             // (amber, then unread, then the rest) so a remote agent enumerated
             // last could win a slot; #438 re-ruled this drill to match. Robert
@@ -1290,95 +1194,95 @@ extension StatusHUD {
         ])
     }
 
-    /// The grid draws lit lamps, and nothing else.
+    /// One list, and a lamp that is on or off (ruling 6, 30 Nov 2026).
     ///
-    /// This drill was `liveRowsHoldTheirPlace` and asserted the opposite half
-    /// of the same question — that a live session keeps its row however dim.
-    /// Robert overruled that on 18 Aug, pointing at an idle socket drawn on the
-    /// grid: "the grid is for lit fucking lamps." The earlier drill's real case
-    /// survives and is kept below: the sessions it was written to protect were
-    /// working or blocked, both LIT, and they still hold their rows.
+    /// Robert: "there's no notion of like current and former or revived or
+    /// not revived. These are just your agents in your sidebar." "we want to
+    /// get rid of the past agents screen. Completely, and now we just scroll
+    /// in our grid." "all we keep basically is like lamp on, lamp off."
     ///
-    /// Reversed again 23 Aug, on a fresh screenshot: a dead test session sat
-    /// in a floor slot ahead of a genuinely live, idle one that had been
-    /// bumped to the list. `.running` (alive, quiet) now competes for floor
-    /// slots ahead of `.unlit` (dead) — behind lit, same as always, and gone
-    /// the moment something urgent needs the room. Idle is not back to being
-    /// an entitlement; it is back to outranking dead for whatever the floor
-    /// leaves over.
-    func litLampsOnlyDrill() {
-        func row(_ id: String, _ lamp: Lamp) -> SessionRow {
-            SessionRow(id: id, name: id, aux: id, lamp: lamp)
+    /// Every agent is a row in one scrolling document: lamps on first, lamps
+    /// off below, newest first. The window keeps its place when a lamp
+    /// changes colour, and the lamp column reads one fact on every row.
+    ///
+    /// It replaces `litLampsOnly`, `lampSwitch` and the list half of
+    /// `pickUp`, which held the two-screen rules of 18 Aug to 23 Aug.
+    func oneListDrill() {
+        func row(_ id: String, _ lamp: Lamp, off: Bool = false, ago: TimeInterval = 0) -> SessionRow {
+            SessionRow(id: id, name: id, aux: id, lamp: lamp, switchedOff: off,
+                       hasRecordedTurn: true, lastActivity: Date().addingTimeInterval(-ago))
         }
+        let on = [row("green", .ready), row("blue", .working), row("amber", .fault)]
+        // Seeded oldest first, so passing means the list ordered them.
+        let off = (0..<30).map { row("off\($0)", .running, off: true, ago: Double(30 - $0) * 3_600) }
+        let rows = SessionRow.quietRowsLast(on + off)
         let capacity = Self.gridRowCapacity()
-        // The 18 Aug panel: nine lit, ten quiet. Nine lit rows alone already
-        // fill this shape's slot budget, so this case looks the same under
-        // both rulings — it needs `floorSlack` below to actually exercise
-        // the 23 Aug reversal.
-        let asItWas = SessionRow.quietRowsLast(
-            (0..<9).map { row("lit\($0)", .ready) }
-            + (0..<10).map { row("quiet\($0)", .running) })
-        let drawn = Self.gridRows(asItWas)
-        let listed = Array(Self.pastAgents(asItWas))
+        let many = (0..<(capacity + 5)).map { row("lit\($0)", .ready) }
+        func ids() -> [String] { shownGridRowViews.compactMap { $0.identifier?.rawValue } }
 
-        // The case the superseded rule was written for, restated: a session
-        // that is WORKING or BLOCKED is lit, and keeps its row.
-        let busy = SessionRow.quietRowsLast(
-            (0..<9).map { row("work\($0)", .working) }
-            + [row("stuck", .fault)] + (0..<10).map { row("quiet\($0)", .running) })
-        let busyDrawn = Self.gridRows(busy)
+        showIdle(rows: rows)
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let drawn = ids()
+        let everyAgentIsARow = drawn.count == rows.count && Set(drawn) == Set(rows.map(\.id))
+        let lampsOnComeFirst = Set(drawn.prefix(3)) == ["green", "blue", "amber"]
+        let offNewestFirst = Array(drawn.dropFirst(3).prefix(2)) == ["off29", "off28"]
+        let window = gridScroll.frame.height
+        let aQuietPanelFillsToTheFloor =
+            abs(window - CGFloat(Self.gridRowFloor) * GridRowView.height) < 1
+        let theListIsLongerThanItsWindow = gridDoc.frame.height > window + 1
+        let anOffRowSaysWhen = shownGridRowViews
+            .first { $0.identifier?.rawValue == "off29" }?.toolTip?.contains("ago") == true
 
-        // One lit session per slot, and one more than there is room for.
-        let overflowing = (0..<(capacity + 1)).map { row("lit\($0)", .ready) }
+        // Scroll down, then let a lamp change colour: the reader stays put.
+        gridScroll.contentView.scroll(to: NSPoint(x: 0, y: 200))
+        gridScroll.reflectScrolledClipView(gridScroll.contentView)
+        showIdle(rows: rows.map { $0.id == "blue" ? row("blue", .ready) : $0 })
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let theWindowKeepsItsPlace = abs(gridScroll.contentView.bounds.origin.y - 200) < 1
 
-        // Two lit rows, well under the floor of 8, leaves six floor slots
-        // open — the exact shape that used to hand every one of them to a
-        // dead session regardless of a live, idle one sitting right there.
-        let floorSlack = SessionRow.quietRowsLast(
-            (0..<2).map { row("lit\($0)", .ready) }
-            + (0..<10).map { row("alive\($0)", .running) }
-            + (0..<10).map { row("dead\($0)", .unlit) })
-        let floorDrawn = Self.gridRows(floorSlack)
+        // The switch reads one fact on every row, and ends nothing.
+        var cleared: [String] = [], restored: [String] = []
+        let savedClear = onClearLamp, savedRestore = onRestoreLamp
+        onClearLamp = { cleared.append($0) }
+        onRestoreLamp = { restored.append($0) }
+        let views = shownGridRowViews
+        views.first { $0.identifier?.rawValue == "green" }?.onLampTap?()
+        views.first { $0.identifier?.rawValue == "off29" }?.onLampTap?()
+        onClearLamp = savedClear; onRestoreLamp = savedRestore
+        let everyRowHasASwitch = views.allSatisfy { $0.onLampTap != nil }
+        let everyRowHasAMenu = views.allSatisfy { $0.menu != nil }
 
-        // Everything the grid does not draw, whatever the reason.
-        let everything = SessionRow.quietRowsLast(
-            [row("lit", .ready), row("quiet", .running), row("dead", .unlit),
-             SessionRow(id: "filed", name: "filed", aux: "filed",
-                                    lamp: .running, switchedOff: true)])
+        // More lamps on than the screen holds: every one is still a row.
+        showIdle(rows: many)
+        panel?.contentView?.layoutSubtreeIfNeeded()
+        let moreLampsThanTheScreenAreAllRows = ids().count == many.count
+        let theWindowStopsAtTheScreen = gridScroll.frame.height
+            <= CGFloat(capacity) * (GridRowView.height + 1) + 0.5
+        // The panel coming back on screen starts at the first row.
+        scrollGridToTop()
+        let comesBackAtTheTop = gridScroll.contentView.bounds.origin.y < 0.5
+        let theDoorSaysSearch = waitingRows.arrangedSubviews.contains { $0 is SplitPlacardRowView }
+            && StateLegend.searchTitle == "Search"
+        showIdle(rows: [])
 
-        SelfTest.report("litLampsOnly", [
-            ("everyLitRowIsDrawn", drawn.count == 9),
-            ("noRoomLeftForIdleWhenLitFillsTheFloor", drawn.allSatisfy { $0.lamp.isLit }),
-            ("quietGoesToTheListWhenThereIsNoRoom", listed.count == 10),
-            // The superseded drill's real case, kept.
-            ("workingAndBlockedKeepTheirRows",
-             busyDrawn.count == 10 && busyDrawn.allSatisfy { $0.lamp.isLit }),
-            // The one demotion that is not about the lamp: the edge of the glass.
-            ("theScreenIsStillTheLimit", Self.gridRows(overflowing).count == capacity),
-            ("overflowGoesToTheList",
-             Self.pastAgents(overflowing).count == overflowing.count - capacity),
-            // The 23 Aug reversal itself: with floor slack, alive fills it
-            // ahead of dead, not the other way around.
-            ("aliveFillsSpareFloorSlotsAheadOfDead",
-             floorDrawn.filter { $0.lamp == .running }.count
-                == min(10, Self.gridRowFloor - 2)
-                && !floorDrawn.contains { $0.lamp == .unlit }),
-            // Switched-off still leaves entirely — the switch's whole job is
-            // to make a session idle by hand, and a row that keeps competing
-            // for a floor slot despite being switched off would make the
-            // switch look broken. `dead` and `quiet` both now draw when the
-            // floor has room; `filed` (switched off) never does.
-            ("switchedOffStillLeavesEntirely",
-             Set(Self.pastAgents(everything).map(\.id)) == ["filed"]
-                && !Self.gridRows(everything).contains { $0.id == "filed" }),
+        SelfTest.report("oneList", [
+            ("everyAgentIsARow", everyAgentIsARow),
+            ("lampsOnComeFirst", lampsOnComeFirst),
+            ("lampsOffAreBelowNewestFirst", offNewestFirst),
             ("nothingIsLost",
-             Self.gridRows(everything).count + Self.pastAgents(everything).count
-                == everything.count),
-            // The panel's HEIGHT keeps its floor — that number is geometry and
-            // was never the membership rule. Folding the two together shipped a
-            // regression on 18 Aug; see `gridRows`.
-            ("theFloorIsStillGeometry",
-             Self.gridRowsShown([row("q", .running)]) == Self.gridRowFloor),
+             SessionRow.onRows(rows).count + SessionRow.offRows(rows).count == rows.count),
+            ("aQuietPanelFillsToTheFloor", aQuietPanelFillsToTheFloor),
+            ("theListIsLongerThanItsWindow", theListIsLongerThanItsWindow),
+            ("anOffRowSaysWhenItLastSpoke", anOffRowSaysWhen),
+            ("theWindowKeepsItsPlaceWhenALampChanges", theWindowKeepsItsPlace),
+            ("anOnLampTurnsOff", cleared == ["green"]),
+            ("anOffLampTurnsOn", restored == ["off29"]),
+            ("everyRowHasASwitch", everyRowHasASwitch),
+            ("everyRowHasTheSameMenu", everyRowHasAMenu),
+            ("moreLampsThanTheScreenAreAllRows", moreLampsThanTheScreenAreAllRows),
+            ("theWindowStopsAtTheScreen", theWindowStopsAtTheScreen),
+            ("thePanelComesBackAtTheTop", comesBackAtTheTop),
+            ("theDoorSaysSearch", theDoorSaysSearch),
         ])
     }
 
@@ -1432,7 +1336,7 @@ extension StatusHUD {
             row("interrupted", interrupted.lamp), row("reopened", reopened.lamp),
             row("neverRestarted", untouched.lamp)])
         let drawn = Set(Self.gridRows(rows).map(\.id))
-        let listed = Set(Self.pastAgents(rows).map(\.id))
+        let off = Set(SessionRow.offRows(rows).map(\.id))
 
         SelfTest.report("restartedAgent", [
             ("aStoppedTurnIsAmber", interrupted.lamp == .fault),
@@ -1445,8 +1349,12 @@ extension StatusHUD {
              noProcess.lamp == interrupted.lamp && noProcess.because == interrupted.aux),
             ("bothAreDrawnOnTheGrid",
              drawn.isSuperset(of: ["interrupted", "reopened"])),
-            ("neitherIsFiledAway",
-             listed.isDisjoint(with: ["interrupted", "reopened"])),
+            ("neitherLampIsTurnedOff",
+             off.isDisjoint(with: ["interrupted", "reopened"])),
+            ("aTapContinuesAStoppedTurn",
+             SessionRow.action(for: SessionRow(
+                id: "i", name: "i", aux: interrupted.aux, lamp: .fault, hasRecordedTurn: true,
+                fault: .init(kind: .agentRestarted, reason: interrupted.aux))) == .continueTurn),
             // The narrowness that survives: this must not light every live row.
             // Placement moved to `drawn` (23 Aug, gridRows now fills spare
             // floor slots with `.running` rows ahead of dead ones) — three
@@ -1851,287 +1759,99 @@ extension StatusHUD {
         // Drawn for real, then the lamp is tapped through the row the panel
         // built, and the verb it fires is captured rather than performed.
         showIdle(rows: after)
-        let built = waitingRows.arrangedSubviews.compactMap { $0 as? GridRowView }
-        var revived: [String] = [], cleared: [String] = []
-        let savedRevive = onRevive, savedClear = onClearLamp
-        onRevive = { id, _ in revived.append(id) }
+        let built = shownGridRowViews
+        var cleared: [String] = []
+        let savedClear = onClearLamp
         onClearLamp = { cleared.append($0) }
         built.first { $0.identifier?.rawValue == dead }?.onLampTap?()
-        onRevive = savedRevive; onClearLamp = savedClear
+        onClearLamp = savedClear
+        let litBuilt = built.filter { view in
+            after.contains { $0.id == view.identifier?.rawValue && !$0.switchedOff }
+        }
         showIdle(rows: [])
 
         SelfTest.report("rebootGrid", [
             ("anEmptyMachineKeepsEveryLamp",
              lamp(after, dead) == .ready && lamp(after, deadToo) == .ready),
-            ("noRowAsksToBeRevived", after.allSatisfy { !$0.revivable }),
             ("theCloudRowIsUntouched", lamp(after, cloud.id) == .working),
             // "Could not look" and "nobody is home" draw the same panel now.
             ("aWitnessThatDidNotSpeakDrawsTheSameRows", held == after),
-            ("everyLitRowIsDrawn", built.count == after.filter { !$0.switchedOff }.count),
+            ("everyAgentIsARow", built.count == after.count),
             ("theNewestComesFirst",
-             built.compactMap { $0.identifier?.rawValue }.filter { $0 != cloud.id } == [dead, deadToo]),
+             litBuilt.compactMap { $0.identifier?.rawValue }.filter { $0 != cloud.id } == [dead, deadToo]),
             ("aTurnFromBeforeTheFirstDayStartsOff",
              after.first { $0.id == lastMonth }?.switchedOff == true
-                && !built.contains { $0.identifier?.rawValue == lastMonth }
-                && Self.pastAgents(after).contains { $0.id == lastMonth }),
-            ("theLampTapTurnsTheLampOffAndRevivesNothing",
-             cleared == [dead] && revived.isEmpty),
+                && built.last?.identifier?.rawValue == lastMonth),
+            ("theLampTapTurnsTheLampOff", cleared == [dead]),
         ])
     }
 
-    func closedRowsDrill() {
-        func row(_ id: String, _ lamp: Lamp,
-                 revivable: Bool = false) -> SessionRow {
-            // A green row carries an unread turn, because that is what a green
-            // LOCAL row always is: band 1 stamps `.unread` or `.opened` and
-            // nothing else builds one. #458 made announce require that turn (a
-            // green remote row that never spoke does nothing instead of reading
-            // an empty store), and updated the unit fixtures but not this
-            // drill — so `liveRowAnnounces` went red on the live panel while
-            // `swift test` stayed green. Rule 7, again.
-            SessionRow(id: id, name: id, aux: id, lamp: lamp,
-                       revivable: revivable,
-                       read: lamp == .ready ? .unread : .none)
+    /// What a tap on a row does, wherever the row is drawn. One function,
+    /// `rowPicked`, for the grid, the rows whose lamp is off, and an answer
+    /// to a search.
+    ///
+    /// The card for a row with a turn to read (15 Sep: "blue and green
+    /// obviously should open the card"). The agent for amber (15 Sep: "any
+    /// amber session should go to terminal on click") and for a row with
+    /// nothing recorded (21 Sep). A row whose lamp is off has its lamp turned
+    /// on first (19 Aug: "it should turn the lamp on, open the agent card").
+    /// A turn that a restart stopped continues (ruling 4, 17 Nov 2026: "we
+    /// want to make it easy for user to resume it").
+    ///
+    /// It replaces `closedRows` and the tap half of `pickUp`. Those held the
+    /// rule that a row with no process is greyed and its tap revives it,
+    /// which ruling 6 withdrew on 30 Nov 2026.
+    func rowTapDrill() {
+        func row(_ id: String, _ lamp: Lamp, spoke: Bool = true, off: Bool = false,
+                 fault: SessionRow.Fault? = nil, door: SessionRow.Door = .terminal) -> SessionRow {
+            SessionRow(id: id, name: id, aux: id, lamp: lamp, switchedOff: off,
+                       door: door, hasRecordedTurn: spoke, fault: fault)
         }
-        // A green LOCAL row always carries its turn: band 1 stamps `.unread`
-        // or `.opened` and nothing else builds one. Since #458 a green row
-        // with no read state gets its door rather than an announce (there is
-        // nothing in the store to read out), so a fixture asserting "green
-        // announces" has to be the row production actually makes. This drill
-        // was red on every launch from 14:02 to 14:53 on 15 Sep for saying
-        // otherwise, alongside `terminate` (#483).
-        // And since #552 the turn is a fact on the row, not a reading of the
-        // read state: a green local row has a Stop in the store, so the
-        // fixture says so. This drill went red on the 21 Sep deploy for
-        // posing "a row with a turn" by read state alone, the same day the
-        // grid stopped routing on it; Rule 7, a third time.
-        let liveGreen = SessionRow(id: "live", name: "live", aux: "live",
-                                   lamp: .ready, read: .unread, hasRecordedTurn: true)
-        let unlit = Lamp.unlit
-
-        // The row is drawn by presence, not by a fifth colour: nothing in the
-        // socket, a fainter ring than the seated lamp, and stepped-back ink.
-        let noFill = unlit.fill.alphaComponent == 0
-        let fainterRing = (unlit.ring?.alphaComponent ?? 1)
-            < (Lamp.running.ring?.alphaComponent ?? 0)
-
-        // Every drill row goes through showIdle so the grid actually builds
-        // one — a row that sorts correctly and then fails to render is the
-        // failure this layer exists to catch.
-        showIdle(rows: [liveGreen, row("dead", unlit, revivable: true),
-                        row("unproven", unlit)])
-        let built = waitingRows.arrangedSubviews.compactMap { $0 as? GridRowView }
-
-        SelfTest.report("closedRows", [
-            ("unlitHasNoFill", noFill),
-            ("unlitRingIsFainterThanQuiet", fainterRing),
-            ("unlitDimsTheRow", unlit.rowAlpha < 1 && Lamp.running.rowAlpha == 1),
-            ("liveRowAnnounces", SessionRow.action(for: liveGreen) == .announce),
-            // Amber does not speak, it points (18 Aug). A blocked session is
-            // not in the waiting set, so the announcement it used to trigger
-            // had nothing to say and left the panel sitting on Preparing.
-            ("amberRowGoesToAgent",
-             SessionRow.action(for: row("amber", .fault)) == .goToAgent),
-            // ...and is still a live row, so it keeps its menu. The two
-            // questions are asked through one function precisely so this
-            // cannot come apart.
-            ("amberRowIsStillLive", SessionRow.isLive(row("amber", .fault))),
-            // Ruled 15 Sep: only amber goes straight to the agent. Blue and
-            // quiet open the card when they have a turn to read, and take
-            // the door only when nothing is recorded, exactly as green does.
-            ("workingRowWithATurnOpensTheCard",
-             SessionRow.action(for: SessionRow(id: "working", name: "working", aux: "working",
-                                               lamp: .working, read: .opened,
-                                               hasRecordedTurn: true)) == .announce),
-            ("workingRowWithNothingRecordedTakesTheDoor",
-             SessionRow.action(for: row("working", .working)) == .goToAgent),
-            ("workingRowIsStillLive", SessionRow.isLive(row("working", .working))),
-            ("quietRowWithATurnOpensTheCard",
-             SessionRow.action(for: SessionRow(id: "quiet", name: "quiet", aux: "quiet",
-                                               lamp: .running, read: .opened,
-                                               hasRecordedTurn: true)) == .announce),
-            ("quietRowIsStillLive", SessionRow.isLive(row("quiet", .running))),
-            // Amber is the only lamp that never speaks.
-            ("onlyAmberGoesStraightToTheAgent",
-             SessionRow.action(for: liveGreen) == .announce
-             && SessionRow.action(for: SessionRow(id: "amber2", name: "amber2", aux: "amber2",
-                                                  lamp: .fault, read: .opened,
-                                                  hasRecordedTurn: true)) == .goToAgent),
-            ("revivableRowRevives",
-             SessionRow.action(for: row("dead", unlit, revivable: true)) == .revive),
-            ("unprovenRowDoesNothing",
-             SessionRow.action(for: row("unproven", unlit)) == SessionRow.RowAction.none),
-            ("closedRowsStillRender", built.count == 3),
-        ])
+        let stopped = row("stopped", .fault,
+                          fault: .init(kind: .agentRestarted, reason: "stopped mid-turn"))
+        let blocked = row("blocked", .fault,
+                          fault: .init(kind: .agentWaiting, reason: "needs you"))
+        let rows = [row("green", .ready), row("blue", .working), blocked, stopped,
+                    row("unspoken", .working, spoke: false),
+                    row("off", .running, off: true),
+                    row("nodoor", .working, spoke: false, door: SessionRow.Door.none)]
+        var announced: [String] = [], went: [String] = [], continued: [String] = []
+        var lit: [String] = []
+        let savedPick = onPickWaiting, savedGo = onGoToSession
+        let savedContinue = onContinueTurn, savedRestore = onRestoreLamp
+        onPickWaiting = { announced.append($0) }
+        onGoToSession = { went.append($0) }
+        onContinueTurn = { id, _ in continued.append(id) }
+        onRestoreLamp = { lit.append($0) }
+        showIdle(rows: rows)
+        for row in rows { rowPicked(row, face: "drill") }
+        let refusedOutLoud = noticeIsShowing
+        onPickWaiting = savedPick; onGoToSession = savedGo
+        onContinueTurn = savedContinue; onRestoreLamp = savedRestore
+        clearNoticeForDrill()
         showIdle(rows: [])
-    }
 
-    /// The lamp is the grid's membership control, and its verb depends on the
-    /// face it was clicked on.
-    ///
-    /// A drill rather than a unit test for the half that cannot be reached
-    /// otherwise. The mapping is a pure function and could be tested anywhere,
-    /// but "a filed row is never drawn on the grid" is a fact about a slice of
-    /// an array a view builder produces, and it is the half that carries the
-    /// user's click: if a filed row reaches the grid, its lamp offers `turnOff`
-    /// on a session that is already off and the switch has no way back.
-    func lampSwitchDrill() {
-        func row(_ id: String, _ lamp: Lamp,
-                 revivable: Bool = false, off: Bool = false) -> SessionRow {
-            SessionRow(id: id, name: id, aux: id, lamp: lamp,
-                                   revivable: revivable, switchedOff: off)
-        }
-        let unlit = Lamp.unlit
-
-        // One session in each state, one of them filed, through the real
-        // banding and the real partition.
-        let rows = SessionRow.quietRowsLast([
-            row("asking", .ready), row("busy", .working), row("stuck", .fault),
-            row("quiet", .running), row("filed", .running, off: true),
-            row("dead", unlit, revivable: true),
-        ])
-        let drawn = Self.gridRows(rows)
-        let listed = Array(Self.pastAgents(rows))
-        let filedIsNeverOnTheGrid = !drawn.contains { $0.switchedOff }
-        let filedIsInTheList = listed.contains { $0.id == "filed" }
-        let nothingIsLost = drawn.count + listed.count == rows.count
-
-        // And the list actually hands every row a lamp target — including the
-        // live ones, which is the case that used to navigate to a Terminal tab.
-        let items = rows.map {
-            PastAgentsList.Item(row: $0, revivable: $0.revivable, haystack: $0.name)
-        }
-        showPastAgents(items: items)
-        let everyRowHasASwitch = pastList.lampTargetsForTesting.count == items.count
-        goHomeFromPastAgents()
-
-        SelfTest.report("lampSwitch", [
-            // The sentence: on the grid it files away, in the list it brings back.
-            ("gridFilesEveryLitRow",
-             [row("a", .ready), row("b", .working), row("c", .fault), row("d", .running)]
-                .allSatisfy { SessionRow.lampAction(for: $0, on: .grid) == .turnOff }),
-            ("listRestoresEveryLiveRow",
-             [row("a", .ready), row("b", .working), row("c", .fault), row("d", .running)]
-                .allSatisfy { SessionRow.lampAction(for: $0, on: .list) == .turnOn }),
-            // The one exception, and it is the same on both faces: you cannot
-            // flip a terminated process on, you have to resurrect it.
-            ("deadRevivesOnEitherFace",
-             SessionRow.lampAction(for: row("x", unlit, revivable: true), on: .grid) == .revive
-                && SessionRow.lampAction(for: row("x", unlit), on: .list) == .revive),
-            // Off is not a kill: nothing in the lamp's vocabulary terminates.
-            ("noLampVerbEndsAProcess",
-             Set([SessionRow.LampAction.turnOff, .turnOn, .revive]).count == 3),
-            // Membership, through the real partition rather than by assertion.
-            ("filedIsNeverOnTheGrid", filedIsNeverOnTheGrid),
-            ("filedIsInTheList", filedIsInTheList),
-            ("nothingIsLost", nothingIsLost),
-            // Only the SWITCH files a row away now (23 Aug: `.running` draws
-            // on the grid same as anything else when the floor has spare
-            // room, six rows here is well under it) — `switchedOff` is its
-            // own exclusion, not something `.running` shares by default.
-            ("onlySwitchedOffLeavesTheGrid",
-             drawn.contains { $0.id == "quiet" } && !drawn.contains { $0.id == "filed" }),
-            ("pastAgentsRowsCarryTheSwitch", everyRowHasASwitch),
-            ("switchIsTheSameSizeOnBothFaces",
-             GridRowView.lampHitWidth == GridRowView.lampColumn),
+        SelfTest.report("rowTap", [
+            ("aRowWithATurnOpensTheCard",
+             announced.contains("green") && announced.contains("blue")),
+            ("amberGoesToTheAgent", went.contains("blocked") && !announced.contains("blocked")),
+            ("aStoppedTurnContinues", continued == ["stopped"] && !went.contains("stopped")),
+            ("aRowWithNothingRecordedGoesToTheAgent",
+             went.contains("unspoken") && !announced.contains("unspoken")),
+            ("anOffRowTurnsOnAndOpensTheCard", lit == ["off"] && announced.contains("off")),
+            ("aRowWithNoDoorRefusesOutLoud",
+             refusedOutLoud && !went.contains("nodoor") && !announced.contains("nodoor")),
+            ("theLampReadsOneFact",
+             SessionRow.lampAction(for: rows[0]) == .turnOff
+                && SessionRow.lampAction(for: stopped) == .turnOff
+                && SessionRow.lampAction(for: rows[5]) == .turnOn),
+            ("everyRowWithADoorCanBeOpened",
+             rows.filter { $0.id != "nodoor" }.allSatisfy(SessionRow.hasDoor)
+                && !SessionRow.hasDoor(rows[6])),
         ])
     }
 
-    /// Picking a session up: what a left-click on a LIVE row in Past Agents
-    /// does, and what it no longer does.
-    ///
-    /// Ruled 19 Aug, after a click sent him to a Terminal window he had not
-    /// asked for: *"when I click on an idle agent … it should turn the lamp on,
-    /// open the agent card. Because it's alive, clicking on it obviously means
-    /// I want it to be alive. Now it's in the grid."* GO TO AGENT keeps its
-    /// place on the right-click, next to END SESSION.
-    ///
-    /// The wiring is the whole risk here, so the drill calls the row's real tap
-    /// closure and watches which of the panel's doors open. The handlers are
-    /// swapped for recorders and put back — announcing for real inside a drill
-    /// would speak out loud on every launch.
-    func pickUpDrill() {
-        let live = SessionRow(id: "alive", name: "alive", aux: "alive",
-                                          lamp: .running, hasRecordedTurn: true)
-        let dead = SessionRow(id: "gone", name: "gone", aux: "gone",
-                                          lamp: .unlit, revivable: true)
-        // The 15 Sep row: amber, listed here because the grid was full.
-        let amber = SessionRow(id: "amber", name: "amber", aux: "usage limit",
-                                           lamp: .fault)
-        // The 21 Sep row: alive and quiet, but it has never finished a turn,
-        // so there is no card and the honest verb is the door.
-        let unspoken = SessionRow(id: "unspoken", name: "unspoken", aux: "unspoken",
-                                              lamp: .running)
-        showPastAgents(items: [
-            PastAgentsList.Item(row: live, revivable: false, haystack: live.name),
-            PastAgentsList.Item(row: dead, revivable: true, haystack: dead.name),
-            PastAgentsList.Item(row: amber, revivable: false, haystack: amber.name),
-            PastAgentsList.Item(row: unspoken, revivable: false, haystack: unspoken.name),
-        ])
-        // The row says which verb it has.
-        let verbs = pastList.verbsForTesting
-        let liveSaysOpen = verbs["alive"] == "OPEN \u{203A}"
-        let deadStillRevives = verbs["gone"] == "REVIVE \u{203A}"
-        let amberSaysGoTo = verbs["amber"] == "GO TO \u{203A}"
-        let unspokenSaysGoTo = verbs["unspoken"] == "GO TO \u{203A}"
-        // Go to agent lives on the right-click now, on the live row only.
-        let menus = pastList.menuTitlesForTesting
-        let goToIsInTheMenu = menus["alive"]?.contains { $0.hasPrefix("Go to ") } == true
-        let terminateIsStillThere = menus["alive"]?.contains { $0.hasPrefix("Terminate ") } == true
-        let deadHasNoMenu = menus["gone"] == nil
 
-        // The tap itself, through the real closure.
-        let realRestore = onRestoreLamp, realPick = onPickWaiting
-        let realGoTo = onGoToSession, realHome = onBreadcrumbHome
-        var switchedOn: String?, cardOpened: String?, wentToTerminal: String?
-        onRestoreLamp = { switchedOn = $0 }
-        onPickWaiting = { cardOpened = $0 }
-        onGoToSession = { wentToTerminal = $0 }
-        onBreadcrumbHome = {}
-        pastList.onPick?(live, false)
-        let tapStayedOnThePanel = wentToTerminal == nil
-        // The amber row's tap: the terminal, and neither the switch nor the card.
-        let switchedOnBefore = switchedOn, cardBefore = cardOpened
-        pastList.onPick?(amber, false)
-        let amberWentToTerminal = wentToTerminal == "amber"
-        let amberLeftTheRestAlone = switchedOn == switchedOnBefore && cardOpened == cardBefore
-        wentToTerminal = nil
-        // The unspoken row's tap: the door too, and no card that opens on nothing.
-        pastList.onPick?(unspoken, false)
-        let unspokenWentToTerminal = wentToTerminal == "unspoken"
-        let unspokenOpenedNoCard = cardOpened == cardBefore
-        wentToTerminal = nil
-        // …and the menu's verb, which must still reach the terminal.
-        pastList.onGoTo?("alive")
-        let menuWentToTerminal = wentToTerminal == "alive"
-        onRestoreLamp = realRestore; onPickWaiting = realPick
-        onGoToSession = realGoTo; onBreadcrumbHome = realHome
-        goHomeFromPastAgents()
-
-        SelfTest.report("pickUp", [
-            ("theTapTurnsTheLampOn", switchedOn == "alive"),
-            ("theTapOpensTheCard", cardOpened == "alive"),
-            // The regression this exists to prevent, stated as its own line.
-            ("theTapDoesNotJumpToTheTerminal", tapStayedOnThePanel),
-            ("theMenuStillDoes", menuWentToTerminal),
-            ("goToAgentIsOnTheRightClick", goToIsInTheMenu),
-            ("endSessionKeptItsPlace", terminateIsStillThere),
-            ("aDeadRowHasNeitherVerb", deadHasNoMenu),
-            ("theRowNamesItsVerb", liveSaysOpen && deadStillRevives && amberSaysGoTo),
-            // Ruled 15 Sep: amber means needs you, and the terminal is where.
-            ("anAmberTapGoesToTheTerminal", amberWentToTerminal),
-            ("anAmberTapNeitherSwitchesNorReads", amberLeftTheRestAlone),
-            // 21 Sep: no finished turn, no card; the door, and the label says so.
-            ("anUnspokenRowSaysGoTo", unspokenSaysGoTo),
-            ("anUnspokenTapGoesToTheTerminal", unspokenWentToTerminal && unspokenOpenedNoCard),
-            // And what the switch it flips is worth: an idle session the user
-            // picked up is lit, so the grid draws it.
-            ("aPickedUpSessionIsDrawnOnTheGrid",
-             Self.gridRows([SessionRow(id: "alive", name: "alive",
-                                                   aux: "standing by", lamp: .fault)])
-                .contains { $0.id == "alive" }),
-        ])
-    }
 
     /// The state that is permanently on this machine and had no name until
     /// 19 Aug: a session locked at the resume prompt.
@@ -2156,8 +1876,7 @@ extension StatusHUD {
         showIdle(rows: [locked])
         panel?.contentView?.layoutSubtreeIfNeeded()
         let drawn = Self.gridRows([locked]).contains { $0.id == "locked" }
-        let tip = waitingRows.arrangedSubviews
-            .compactMap { $0 as? GridRowView }
+        let tip = shownGridRowViews
             .first { $0.identifier?.rawValue == "locked" }?.toolTip
 
         SelfTest.report("resumePrompt", [
@@ -2275,9 +1994,9 @@ extension StatusHUD {
             // under the floor of 8, so as of 23 Aug the idle row draws
             // alongside the four lit ones — the grid fills spare floor slots
             // with `.running` before anything is filed to the list at all.
-            ("theIdleRowDrawsWithSpareFloorRoom",
+            ("theIdleRowIsOnTheGrid",
              Self.gridRows(items).contains { $0.id == "idle" }
-                && Self.pastAgents(items).isEmpty),
+                && SessionRow.offRows(items).isEmpty),
             ("everyRowLandsOnTheGridWithSpareRoom", Self.gridRows(items).count == 5),
         ])
         showIdle(rows: [])
@@ -2594,7 +2313,7 @@ extension StatusHUD {
             ("go", goButton), ("openPage", openPageButton), ("gear", gearButton),
             ("mute", muteButton),
             ("collapse", collapseButton), ("back", backButton),
-            ("pastBack", pastBackButton), ("dontSend", dontSendButton),
+            ("pastBack", searchBackButton), ("dontSend", dontSendButton),
             ("micSettings", micSettingsButton), ("newSession", newSessionButton),
             ("restartAudio", restartAudioButton),
             ("cancelTranscription", cancelTranscriptionButton),
@@ -2714,18 +2433,16 @@ extension StatusHUD {
             id: "ok", name: "quiet one", aux: "ok", lamp: .ready)])
         panel?.contentView?.layoutSubtreeIfNeeded()
         var seen = panel?.contentView.map { words(in: $0) } ?? []
-        let gridRow = waitingRows.arrangedSubviews
-            .compactMap { $0 as? GridRowView }
+        let gridRow = shownGridRowViews
             .first { $0.identifier?.rawValue == "stall" }
         let gridTip = gridRow?.toolTip
 
         // The same row on the other face.
-        showPastAgents(items: [PastAgentsList.Item(
-            row: stalled, revivable: false, haystack: stalled.name)])
-        panel?.contentView?.layoutSubtreeIfNeeded()
-        seen += panel?.contentView.map { words(in: $0) } ?? []
-        let listTip = pastList.toolTipsForTesting.first
-        goHomeFromPastAgents()
+        let answer = SearchRowView(
+            item: AgentSearchList.Item(row: stalled, haystack: stalled.name),
+            target: self, action: #selector(sessionRowTapped(_:)), tall: true)
+        seen += words(in: answer)
+        let listTip = answer.toolTip
 
         // And the copy that only appears when something goes wrong, which is
         // exactly the copy nobody re-reads.

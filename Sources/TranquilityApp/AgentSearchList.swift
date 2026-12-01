@@ -1,32 +1,29 @@
 import AppKit
 import TranquilityCore
 
-/// The graveyard: everything this machine has run lately, and one click to
-/// bring any of it back.
+/// Search over every agent: a field, and the agents that answer it.
 ///
-/// It exists because the grid answers the wrong question for this job. The grid
-/// is an instrument for NOW — who wants you, who is working, who stopped — and
-/// it is deliberately small. Robert, 12 Aug: "there is a workstream that I did a
-/// week ago, and I don't know which terminal tab it's in, and I don't know which
-/// Claude session it's in… the only way I could possibly do it is go hunting
-/// through my 60 open terminal tabs." That is a SEARCH, and a search wants a
-/// list you scroll, not a panel you read.
+/// It is not a screen. It opens over the grid, and while the field is empty
+/// the grid's own rows stay where they are; the answers take their place only
+/// when there are words to search for (ruling 6, 30 Nov 2026: "we want to get
+/// rid of the past agents screen. Completely, and now we just scroll in our
+/// grid."). Until that day this file was Past Agents, a second list of the
+/// agents the grid did not draw.
 ///
-/// **Built on open, never repainted while you read it.** This is the one face
-/// that scrolls, and it is only safe to scroll because of that rule: the grid
-/// rebuilds its rows from scratch on every content change, and doing that under
-/// a scroll offset would throw the reader back to the top whenever any lamp
-/// anywhere changed colour. Anyone adding a live refresh here re-creates that
-/// bug — see `apply(rows:)`, which is called once per opening.
-final class PastAgentsList: NSView {
+/// It exists because the grid answers the wrong question for one job. Robert,
+/// 12 Aug: "there is a workstream that I did a week ago, and I don't know
+/// which terminal tab it's in, and I don't know which Claude session it's
+/// in." That is a SEARCH.
+///
+/// **An answer is not repainted while you read it.** The rows of an answer
+/// are built when the search returns and stay until the words change.
+final class AgentSearchList: NSView {
 
     /// One row per session, in the grid's own shape: the same lamp column, the
     /// same name, the same short id. Nothing here has to be learned twice, and
     /// a session looks the same wherever you meet it.
     struct Item: Equatable, Sendable {
         let row: SessionRow
-        /// What a click does. Dead sessions come back; live ones get focus.
-        let revivable: Bool
         /// Short identity and directory text for the keyword index.
         let haystack: String
         /// What THIS list's right column says, when it is not what the grid's
@@ -52,11 +49,10 @@ final class PastAgentsList: NSView {
         /// when nothing is being searched for.
         let match: MatchLine?
 
-        init(row: SessionRow, revivable: Bool, haystack: String,
+        init(row: SessionRow, haystack: String,
              aux: String? = nil, tooltip: String? = nil, folder: String? = nil,
              match: MatchLine? = nil) {
             self.row = row
-            self.revivable = revivable
             self.haystack = haystack
             self.aux = aux
             self.tooltip = tooltip
@@ -105,7 +101,6 @@ final class PastAgentsList: NSView {
     private let scroll = NSScrollView()
     private let stack = FlippedStack()
     private let filterField = FilterRowView()
-    private var items: [Item] = []
     private var shown: [Item] = []
     /// Everything a search may answer with: the list's own rows, the agents
     /// the grid is showing, and agents older than the list's 30 days. The
@@ -117,7 +112,7 @@ final class PastAgentsList: NSView {
         -> [SessionKeywordIndex.Match]
     private var search: Search?
     /// Newest first, or best match first. Remembered between launches.
-    private(set) var order: SessionKeywordIndex.Order = PastAgentsList.storedOrder {
+    private(set) var order: SessionKeywordIndex.Order = AgentSearchList.storedOrder {
         didSet { ProductDefaults.shared.set(order.rawValue, forKey: Self.orderKey) }
     }
     static let orderKey = "pastAgentsSearchOrder"
@@ -136,7 +131,8 @@ final class PastAgentsList: NSView {
     private var showsAll = false
     /// Set while the index is still reading logs for the first time.
     private var indexing: (done: Int, total: Int)?
-    private var tall = false
+    /// Every answer is a tall row: the usual line, then the passage that matched.
+    private let tall = true
     private var searchTask: Task<Void, Never>?
     private var filterGeneration = 0
     private var query = ""
@@ -144,29 +140,31 @@ final class PastAgentsList: NSView {
     private(set) var openingGeneration = 0
     private(set) var searchPublications = 0
 
-    /// The tap. Carries the row's lamp because the verb depends on it (ruled
-    /// 15 Sep): an amber row's tap is Go to Agent, a green or quiet row's tap
-    /// picks it up, a dead row's tap revives it.
-    var onPick: ((_ row: SessionRow, _ revivable: Bool) -> Void)?
-    /// A click on the LAMP COLUMN, which is the session's power switch and
-    /// never navigation — see `SessionRow.lampAction(for:)`. The whole row is
-    /// handed over rather than an id, because the switch's verb is a function
-    /// of the lamp and the caller must read it from the same place the grid
-    /// does, or the same dot means two things on two faces.
+    /// The tap. The whole row is handed over, and the panel's one tap
+    /// function reads it, so an answer and a grid row do the same thing.
+    var onPick: ((_ row: SessionRow) -> Void)?
+    /// A click on the LAMP COLUMN, which is the agent's switch and never
+    /// navigation. See `SessionRow.lampAction(for:)`.
     var onLamp: ((_ row: SessionRow) -> Void)?
     var onFilterChanged: (() -> Void)?
     /// A search answered. For telemetry: how many, in which order, how long.
     var onSearched: ((_ results: Int, _ order: SessionKeywordIndex.Order, _ milliseconds: Int) -> Void)?
-    /// Right-click → "Terminate" on a LIVE row (ruled 13 Aug). Dead sessions
-    /// have no process to end and get no menu — an empty menu would promise a
-    /// verb this row cannot perform.
-    var onTerminate: ((_ id: String, _ name: String) -> Void)?
-    /// Right-click → "Go to agent", also on a LIVE row. It was the left-click
-    /// until 19 Aug, when Robert pointed out that a session he clicks is a
-    /// session he wants ON, not a Terminal window he did not ask for: *"that's
-    /// fine as a right-click behaviour."* It keeps the same company as
-    /// Terminate — the two verbs that reach past the panel to the process.
-    var onGoTo: ((_ id: String) -> Void)?
+    /// The right-click menu for a row: the grid's own, on every row.
+    var menuFor: ((_ row: SessionRow) -> NSMenu?)?
+
+    /// True while there are words in the field: the answers are on screen
+    /// and the grid's rows are not.
+    private(set) var showsResults = false {
+        didSet {
+            scroll.isHidden = !showsResults
+            scrollHeight.constant = showsResults ? resultsHeight : 0
+        }
+    }
+    /// How tall the answers stand. Set to the height of the rows they replace.
+    var resultsHeight: CGFloat = 420 {
+        didSet { if showsResults { scrollHeight.constant = resultsHeight } }
+    }
+    private var scrollHeight: NSLayoutConstraint!
 
     /// What the key line says: how much you are looking at, and out of what.
     private(set) var summary = ""
@@ -224,6 +222,9 @@ final class PastAgentsList: NSView {
 
         addSubview(filterField)
         addSubview(scroll)
+        resultsHeight = height
+        scrollHeight = scroll.heightAnchor.constraint(equalToConstant: 0)
+        scroll.isHidden = true
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: width),
             filterField.topAnchor.constraint(equalTo: topAnchor),
@@ -232,7 +233,7 @@ final class PastAgentsList: NSView {
             scroll.topAnchor.constraint(equalTo: filterField.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.widthAnchor.constraint(equalToConstant: width),
-            scroll.heightAnchor.constraint(equalToConstant: height),
+            scrollHeight,
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.widthAnchor.constraint(equalToConstant: width),
         ])
@@ -241,20 +242,17 @@ final class PastAgentsList: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    /// Called ONCE per opening. See the type's note: this face does not
-    /// refresh under the reader.
-    /// False while the archive walk has not landed. An empty list then means
-    /// "not measured yet", and saying "0 sessions" would be answering a
-    /// question nobody has asked yet.
+    /// False while the archive walk has not landed.
     var archiveRead = true
 
-    func apply(items: [Item]) {
+    /// Called once per opening, with the agents the grid knows. The wider
+    /// set arrives a moment later (`setSearchable`).
+    func open(searchable: [Item]) {
         openingGeneration += 1
         searchTask?.cancel()
         search = nil
         partial = false
-        self.items = items
-        searchable = items
+        self.searchable = searchable
         filterField.reset()
         filter("")
     }
@@ -279,13 +277,13 @@ final class PastAgentsList: NSView {
 
     func setOrderForTesting(_ picked: SessionKeywordIndex.Order) { filterField.pick(picked) }
     var rowHeightsForTesting: [CGFloat] {
-        stack.arrangedSubviews.compactMap { ($0 as? PastRowView)?.frame.height }
+        stack.arrangedSubviews.compactMap { ($0 as? SearchRowView)?.frame.height }
     }
     var excerptsForTesting: [String] {
-        stack.arrangedSubviews.compactMap { ($0 as? PastRowView)?.excerptForTesting }
+        stack.arrangedSubviews.compactMap { ($0 as? SearchRowView)?.excerptForTesting }
     }
     var chipsForTesting: [String?] {
-        stack.arrangedSubviews.compactMap { $0 as? PastRowView }.map(\.chipForTesting)
+        stack.arrangedSubviews.compactMap { $0 as? SearchRowView }.map(\.chipForTesting)
     }
     var showAllTitleForTesting: String? { showAllButton?.title }
     func showAllForTesting() { showAllTapped() }
@@ -300,14 +298,6 @@ final class PastAgentsList: NSView {
             text = "Indexing \(indexing.done) of \(indexing.total) · " + text
         }
         return text + (partial ? " · some text unavailable" : "")
-    }
-
-    /// A cold archive finishes once per opening. Preserve any text already typed.
-    func finishArchive(items: [Item], opening: Int) {
-        guard opening == openingGeneration else { return }
-        self.items = items
-        archiveRead = true
-        filter(query)
     }
 
     func installSearch(_ search: @escaping Search, opening: Int, partial: Bool = false) {
@@ -341,20 +331,18 @@ final class PastAgentsList: NSView {
         if text.trimmingCharacters(in: .whitespacesAndNewlines) != lastAsked { showsAll = false }
         lastAsked = query
         guard !query.isEmpty else {
+            // No words: the grid's rows show, and this draws nothing.
             matched = []
             showsAll = false
-            tall = false
-            shown = items
-            summary = archiveRead
-                ? "\(items.count) session\(items.count == 1 ? "" : "s") · "
-                    + "\(Int(SessionDiscovery.defaultWindow / 86_400)) days"
-                : "Reading the archive…"
+            shown = []
+            showsResults = false
+            summary = archiveRead ? "Type to search every agent" : "Reading the archive…"
             rebuild()
             setHovered(nil)
-            scrollToTop()
             onFilterChanged?()
             return
         }
+        showsResults = true
         guard let search else {
             // The app installs the search in the same turn that opens the
             // list, so this is a state no opening should reach. It read
@@ -380,7 +368,7 @@ final class PastAgentsList: NSView {
                 try Task.checkCancellation()
                 guard let self, self.filterGeneration == generation,
                       self.openingGeneration == opening else { return }
-                let byID = Dictionary((self.searchable + self.items).map { ($0.row.id, $0) },
+                let byID = Dictionary(self.searchable.map { ($0.row.id, $0) },
                                       uniquingKeysWith: { first, _ in first })
                 let now = Date()
                 self.matched = matches.compactMap { match in
@@ -392,12 +380,11 @@ final class PastAgentsList: NSView {
                         ? SessionActivity.lastMovedLabel(match.at, now: now) : item.aux
                     let tooltip = [item.tooltip, match.excerpt.isEmpty ? nil : line.plain]
                         .compactMap { $0 }.joined(separator: "\n\n")
-                    return Item(row: item.row, revivable: item.revivable,
+                    return Item(row: item.row,
                                 haystack: item.haystack, aux: when, tooltip: tooltip,
                                 folder: item.folder, match: line)
                 }
                 self.showsAll = everything
-                self.tall = true
                 self.shown = everything ? self.matched
                                         : Array(self.matched.prefix(Self.resultPage))
                 self.summary = self.resultSummary()
@@ -428,7 +415,7 @@ final class PastAgentsList: NSView {
         stack.removeAllArrangedSubviews()
         showAllButton = nil
         for (index, item) in shown.enumerated() {
-            let row = PastRowView(item: item, target: self,
+            let row = SearchRowView(item: item, target: self,
                                   action: #selector(rowTapped(_:)), tall: tall)
             // Set on EVERY row, not only the ones with something to switch.
             // The grid's original set it on green alone, which is why the
@@ -436,28 +423,7 @@ final class PastAgentsList: NSView {
             // a Terminal tab instead of turning the session on. A rule that
             // holds on some rows is not a rule you can learn.
             row.onLampTap = { [weak self] in self?.onLamp?(item.row) }
-            // The menu item NAMES its target — "Terminate “promotions-f9”" —
-            // which is the confirmation: a right-click then a click on a
-            // sentence containing the right name. No dialog after that.
-            if !item.revivable {
-                let menu = NSMenu()
-                // Go to agent first: it is the ordinary one, and the
-                // destructive verb should never be the item under the pointer.
-                let goTo = NSMenuItem(
-                    title: "Go to \u{201C}\(item.row.name)\u{201D}",
-                    action: #selector(goToPicked(_:)), keyEquivalent: "")
-                goTo.target = self
-                goTo.representedObject = item.row.id
-                menu.addItem(goTo)
-                menu.addItem(.separator())
-                let terminate = NSMenuItem(
-                    title: "Terminate \u{201C}\(item.row.name)\u{201D}",
-                    action: #selector(terminatePicked(_:)), keyEquivalent: "")
-                terminate.target = self
-                terminate.representedObject = item.row.id
-                menu.addItem(terminate)
-                row.menu = menu
-            }
+            row.menu = menuFor?(item.row)
             stack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalToConstant: frame.width == 0
                 ? StatusHUD.gridWidth : frame.width).isActive = true
@@ -528,7 +494,7 @@ final class PastAgentsList: NSView {
         guard bounds.contains(local) else { return setHovered(nil) }
         let inStack = convert(local, to: stack)
         guard let index = rowIndex(at: inStack.y),
-              let row = stack.arrangedSubviews[safe: index * 2] as? PastRowView
+              let row = stack.arrangedSubviews[safe: index * 2] as? SearchRowView
         else { return setHovered(nil) }
         setHovered(row)
     }
@@ -538,7 +504,7 @@ final class PastAgentsList: NSView {
     private func rowIndex(at y: CGFloat) -> Int? {
         // One height for every row of a face: a search result is taller than a
         // plain row, and all of them are, so the pitch is still one constant.
-        let height = tall ? PastRowView.resultHeight : GridRowView.height
+        let height = tall ? SearchRowView.resultHeight : GridRowView.height
         let pitch = height + 1
         guard y >= 0 else { return nil }
         let index = Int(y / pitch)
@@ -549,9 +515,9 @@ final class PastAgentsList: NSView {
         return index
     }
 
-    private weak var hovered: PastRowView?
+    private weak var hovered: SearchRowView?
 
-    private func setHovered(_ row: PastRowView?) {
+    private func setHovered(_ row: SearchRowView?) {
         guard hovered !== row else { return }
         hovered?.setHovered(false)
         row?.setHovered(true)
@@ -570,18 +536,7 @@ final class PastAgentsList: NSView {
     @objc private func rowTapped(_ sender: NSControl) {
         guard let id = sender.identifier?.rawValue,
               let item = shown.first(where: { $0.row.id == id }) else { return }
-        onPick?(item.row, item.revivable)
-    }
-
-    @objc private func goToPicked(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        onGoTo?(id)
-    }
-
-    @objc private func terminatePicked(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String,
-              let item = shown.first(where: { $0.row.id == id }) else { return }
-        onTerminate?(id, item.row.name)
+        onPick?(item.row)
     }
 
     /// For the pick-up drill: the verb each row offers, by id. The label is
@@ -589,7 +544,7 @@ final class PastAgentsList: NSView {
     /// the last time the verb moved.
     var verbsForTesting: [String: String] {
         Dictionary(uniqueKeysWithValues: stack.arrangedSubviews.compactMap { view in
-            guard let row = view as? PastRowView, let id = row.identifier?.rawValue
+            guard let row = view as? SearchRowView, let id = row.identifier?.rawValue
             else { return nil }
             return (id, row.verbForTesting)
         })
@@ -598,7 +553,7 @@ final class PastAgentsList: NSView {
     /// For the pick-up drill: the right-click menu on each row that has one.
     var menuTitlesForTesting: [String: [String]] {
         Dictionary(uniqueKeysWithValues: stack.arrangedSubviews.compactMap { view in
-            guard let row = view as? PastRowView, let id = row.identifier?.rawValue,
+            guard let row = view as? SearchRowView, let id = row.identifier?.rawValue,
                   let menu = row.menu else { return nil }
             return (id, menu.items.map(\.title).filter { !$0.isEmpty })
         })
@@ -606,7 +561,7 @@ final class PastAgentsList: NSView {
 
     /// For the copy drill: what the pointer would show on each row.
     var toolTipsForTesting: [String] {
-        stack.arrangedSubviews.compactMap { ($0 as? PastRowView)?.toolTip }
+        stack.arrangedSubviews.compactMap { ($0 as? SearchRowView)?.toolTip }
     }
 
     /// For the name drill: how wide each row's NAME was actually laid out.
@@ -615,7 +570,7 @@ final class PastAgentsList: NSView {
     /// right column squeezing it out (19 Aug).
     var nameWidthsForTesting: [(id: String, width: CGFloat)] {
         stack.arrangedSubviews.compactMap {
-            guard let row = $0 as? PastRowView, let id = row.identifier?.rawValue
+            guard let row = $0 as? SearchRowView, let id = row.identifier?.rawValue
             else { return nil }
             return (id, row.nameWidthForTesting)
         }
@@ -627,7 +582,7 @@ final class PastAgentsList: NSView {
     /// (screenshot, 19 Aug).
     var auxWidthsForTesting: [(id: String, width: CGFloat)] {
         stack.arrangedSubviews.compactMap {
-            guard let row = $0 as? PastRowView, let id = row.identifier?.rawValue
+            guard let row = $0 as? SearchRowView, let id = row.identifier?.rawValue
             else { return nil }
             return (id, row.auxWidthForTesting)
         }
@@ -638,7 +593,7 @@ final class PastAgentsList: NSView {
     /// target on some rows is exactly what made the column unlearnable.
     var lampTargetsForTesting: [String] {
         stack.arrangedSubviews.compactMap {
-            guard let row = $0 as? PastRowView, row.onLampTap != nil,
+            guard let row = $0 as? SearchRowView, row.onLampTap != nil,
                   let id = row.identifier?.rawValue else { return nil }
             return id
         }
@@ -648,7 +603,7 @@ final class PastAgentsList: NSView {
     /// terminate menu — asserted against liveness, never assumed from it.
     var rowsForTesting: [(id: String, hasMenu: Bool)] {
         stack.arrangedSubviews.compactMap {
-            guard let row = $0 as? PastRowView, let id = row.identifier?.rawValue
+            guard let row = $0 as? SearchRowView, let id = row.identifier?.rawValue
             else { return nil }
             return (id, row.menu != nil)
         }
@@ -778,7 +733,7 @@ private final class FilterRowView: NSView, NSTextFieldDelegate {
 /// Flipping the document view is the whole fix: first row at the top, `.zero`
 /// at the top, and the row index maths in `rowIndex(at:)` become the obvious
 /// arithmetic instead of a subtraction from the total height.
-private final class FlippedStack: NSStackView {
+final class FlippedStack: NSStackView {
     override var isFlipped: Bool { true }
 }
 
@@ -810,7 +765,7 @@ final class FilterField: NSTextField {
 /// rest the row answers "which one is this"; under the pointer it answers "what
 /// happens if I click". A permanent action column would cost ~78pt of name on
 /// every row forever to label something you need on one.
-final class PastRowView: NSControl {
+final class SearchRowView: NSControl {
     /// The right-hand column is FIXED, not negotiated (ruled 19 Aug).
     ///
     /// It used to be negotiated, and both settings were right for the thing the
@@ -837,7 +792,7 @@ final class PastRowView: NSControl {
     static let auxColumn: CGFloat = {
         let time = ("88m ago" as NSString)
             .size(withAttributes: [.font: GridRowView.auxFont]).width
-        let verb = Widgets.letterspaced("REVIVE ›", size: 9.5, tracking: 1.33,
+        let verb = Widgets.letterspaced("CONTINUE ›", size: 9.5, tracking: 1.33,
                                 color: .white).size().width
         // Two points of air on each side. The column is measured, but a font
         // substitution on a machine without Berkeley Mono moves the numbers,
@@ -858,7 +813,7 @@ final class PastRowView: NSControl {
     /// The matched passage as drawn: who said it in small capitals, the words
     /// in the muted ink, and each matched word in full ink and a heavier
     /// weight. Emphasis by weight and contrast, never by a colour of its own.
-    static func excerptText(_ line: PastAgentsList.MatchLine, alpha: CGFloat) -> NSAttributedString {
+    static func excerptText(_ line: AgentSearchList.MatchLine, alpha: CGFloat) -> NSAttributedString {
         let out = NSMutableAttributedString()
         if !line.speaker.isEmpty {
             out.append(Widgets.letterspaced(line.speaker, size: 9, tracking: 1.4,
@@ -899,9 +854,12 @@ final class PastRowView: NSControl {
     /// The row names its verb, and amber's is the terminal (ruled 15 Sep),
     /// as is a row with no finished turn to open (21 Sep): the label and the
     /// tap read the same two facts, so the promise and the verb cannot drift.
-    static func verb(for item: PastAgentsList.Item) -> String {
-        if item.revivable { return "REVIVE ›" }
-        return item.row.lamp == .fault || !item.row.hasRecordedTurn ? "GO TO ›" : "OPEN ›"
+    static func verb(for item: AgentSearchList.Item) -> String {
+        switch SessionRow.action(for: item.row) {
+        case .announce: return "OPEN ›"
+        case .continueTurn: return "CONTINUE ›"
+        case .goToAgent, .openPage, .openShell, .attachPane, .none: return "GO TO ›"
+        }
     }
     var auxWidthForTesting: CGFloat { idLabel.frame.width }
     private let highlight = NSView()
@@ -909,7 +867,7 @@ final class PastRowView: NSControl {
     private var nameLabel: NSTextField!
     private var restingName: NSColor = StateLegend.Palette.ink
 
-    init(item: PastAgentsList.Item, target: AnyObject, action: Selector, tall: Bool = false) {
+    init(item: AgentSearchList.Item, target: AnyObject, action: Selector, tall: Bool = false) {
         idLabel = NSTextField(labelWithString: item.aux ?? item.row.aux)
         // Green for a resurrection, advisory grey for a door — the same two
         // channels the card uses for the same two meanings.
@@ -999,7 +957,7 @@ final class PastRowView: NSControl {
 
         verbLabel.attributedStringValue = Widgets.letterspaced(
             Self.verb(for: item), size: 9.5, tracking: 1.33,
-            color: item.revivable ? StateLegend.Palette.ready : StateLegend.Palette.accent)
+            color: StateLegend.Palette.accent)
         verbLabel.alignment = .right
         verbLabel.isHidden = true
         verbLabel.translatesAutoresizingMaskIntoConstraints = false

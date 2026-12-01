@@ -94,48 +94,29 @@ public enum ProjectLayout {
         // a folder must not jump each time its agent goes quiet and lights
         // again (rule 3).
         let present = book.folders.filter { !(byFolder[$0.id]?.isEmpty ?? true) }
-        func allDead(_ f: ProjectBook.Folder) -> Bool { byFolder[f.id]?.allSatisfy { $0.lamp == .unlit } ?? false }
-        let live = present.filter { !allDead($0) }
-        let dead = present.filter(allDead)
         return Arrangement(
-            folders: (live + dead).map { ($0, SessionRow.quietRowsLast(byFolder[$0.id] ?? [])) },
+            folders: present.map { ($0, SessionRow.quietRowsLast(byFolder[$0.id] ?? [])) },
             loose: SessionRow.quietRowsLast(loose))
     }
 
-    /// Which rows win the grid's slots when there are more than fit, with
-    /// folders as pins (ruled 2 Oct 2026, Robert, on a screenshot of folder
-    /// members in Past Agents while loose agents held rows: "the folder
-    /// mechanism is like pinning ... the free agents should be kicked to the
-    /// second screen first ... then it's the lowest folder gets the working
-    /// agents kicked first").
+    /// The rows whose lamp is on, in the order the grid draws them: rows in
+    /// folders first, in the folders' order, and loose rows last. Inside one
+    /// folder the incoming lamp order stands.
     ///
-    /// The tiers are `SessionRow.gridRows`'s, unchanged: lit rows, then the
-    /// merely alive, then the dead, and only as many as `shownCount` allows.
-    /// Within the first two tiers, rows in folders come first, in the folders' order,
-    /// and loose rows last; inside one folder the incoming lamp order stands.
-    /// So the slots are given away from the bottom of the grid upward: loose
-    /// rows first, then the lowest folder's blue rows, then its green ones.
-    public static func gridRows(_ rows: [SessionRow], capacity: Int, floor: Int,
-                                book: ProjectBook,
-                                origin: (String) -> String = { $0 },
-                                now: Date = Date()) -> [SessionRow] {
-        let eligible = rows.filter { !$0.switchedOff }
+    /// This picked which rows won the grid's slots until 30 Nov 2026, with
+    /// folders as pins (ruled 2 Oct 2026). Every row is in the one list now
+    /// (ruling 6), so nothing is picked. The order is what remains of the
+    /// pin: when more lamps are on than the window shows, the loose rows are
+    /// the ones below the fold.
+    public static func gridRows(_ rows: [SessionRow], book: ProjectBook,
+                                origin: (String) -> String = { $0 }) -> [SessionRow] {
         let rank = Dictionary(book.folders.enumerated().map { ($1.id, $0) },
                               uniquingKeysWith: { first, _ in first })
-        func pinned(_ tier: [SessionRow]) -> [SessionRow] {
-            tier.enumerated().sorted { a, b in
-                let x = book.folder(of: a.element.id, origin: origin).flatMap { rank[$0.id] } ?? Int.max
-                let y = book.folder(of: b.element.id, origin: origin).flatMap { rank[$0.id] } ?? Int.max
-                return x == y ? a.offset < b.offset : x < y
-            }.map(\.element)
-        }
-        let ordered = pinned(eligible.filter { $0.lamp.isLit })
-            + pinned(eligible.filter { $0.lamp == .running })
-            // Not pinned: an agent with no process takes a spare slot by
-            // how recently it spoke, and not at all after `openFor`
-            // (`SessionRow.stillOpen`, 11 Nov 2026).
-            + SessionRow.stillOpen(eligible.filter { $0.lamp == .unlit }, now: now)
-        return Array(ordered.prefix(SessionRow.shownCount(rows, capacity: capacity, floor: floor)))
+        return SessionRow.onRows(rows).enumerated().sorted { a, b in
+            let x = book.folder(of: a.element.id, origin: origin).flatMap { rank[$0.id] } ?? Int.max
+            let y = book.folder(of: b.element.id, origin: origin).flatMap { rank[$0.id] } ?? Int.max
+            return x == y ? a.offset < b.offset : x < y
+        }.map(\.element)
     }
 
     /// Header count, for the panel's height budget: a header is shorter than
