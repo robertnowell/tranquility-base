@@ -199,11 +199,22 @@ extension Coordinator {
         //
         // No liveness probe on this path at all, so a probe that fails can
         // no longer change what waits.
+        //
+        // The store applies the lamp rule itself, and counts its limit after
+        // scheduled runs have left (ruling 8, 2 Dec 2026). The newest 200
+        // rows of every kind, filtered here, lost a lit agent about 7 days
+        // after its last turn: see `QueueStore.litWaitingSessions`.
         if let lit = lamps?() {
-            return yours(try store.waitingSessions()).filter { session in
-                isRemote(session.sessionId) || lit.on.contains(session.sessionId)
-                    || Date(timeIntervalSince1970: Double(session.createdAtMs) / 1000) >= lit.since
+            let lamp = try store.litWaitingSessions(on: lit.on, since: lit.since) {
+                !SessionDiscovery.isHeadless(transcriptPath: $0.transcriptPath)
             }
+            // A remote agent waits by its provider's word, whatever its
+            // lamp. It has no transcript on this Mac and few rows, so the
+            // newest 200 hold it.
+            let listed = Set(lamp.map(\.sessionId))
+            let remote = yours(try store.waitingSessions())
+                .filter { isRemote($0.sessionId) && !listed.contains($0.sessionId) }
+            return remote.isEmpty ? lamp : (lamp + remote).sorted { $0.latestId > $1.latestId }
         }
         // Before the first day is recorded, the rule as it was.
         //

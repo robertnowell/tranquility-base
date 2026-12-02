@@ -428,6 +428,67 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["old"])
     }
 
+    // MARK: - The limit is counted after scheduled runs leave (ruling 8)
+
+    /// Ruling 8, 2 Dec 2026. The newest 200 rows of every kind were taken
+    /// before the filter ran, and on Robert's Mac 189 of them were scheduled
+    /// runs. A lit agent left the list about 7 days after its last turn.
+    func testALitAgentStillWaitsBehindThreeHundredScheduledRuns() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: ["old"], since: since) })
+        try appendWithTranscript(session: "old", entrypoint: "cli", at: 500_000)
+        for n in 0..<300 {
+            try appendWithTranscript(session: "cron-\(n)", entrypoint: "sdk-cli",
+                                     at: 2_000_000 + Int64(n))
+        }
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["old"])
+    }
+
+    /// The same for an agent that is lit by a turn since the first day and
+    /// has no entry in the on file.
+    func testATurnSinceTheFirstDayStillWaitsBehindThreeHundredScheduledRuns() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: [], since: since) })
+        try appendWithTranscript(session: "new", entrypoint: "cli", at: 2_000_000)
+        for n in 0..<300 {
+            try appendWithTranscript(session: "cron-\(n)", entrypoint: "sdk-cli",
+                                     at: 3_000_000 + Int64(n))
+        }
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["new"])
+    }
+
+    /// Both halves of the rule in one list, newest first, and an agent in
+    /// the on file with a new turn is listed once.
+    func testTheOnFileAndTheNewTurnsMakeOneListNewestFirst() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: ["old", "both"], since: since) })
+        try appendWithTranscript(session: "old", entrypoint: "cli", at: 500_000)
+        try appendWithTranscript(session: "new", entrypoint: "cli", at: 2_000_000)
+        try appendWithTranscript(session: "both", entrypoint: "cli", at: 3_000_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["both", "new", "old"])
+    }
+
+    /// A lamp click changes the answer at once, with no write to the store
+    /// between the two reads.
+    func testAChangeOfTheOnFileIsNotAnsweredFromTheOldRows() throws {
+        let since = firstDay
+        let box = LampBox(on: ["old"])
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: box.on, since: since) })
+        try appendWithTranscript(session: "old", entrypoint: "cli", at: 500_000)
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["old"])
+        box.on = []
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), [])
+    }
+
+    private final class LampBox: @unchecked Sendable {
+        var on: Set<String>
+        init(on: Set<String>) { self.on = on }
+    }
+
     /// Before the first day is recorded the rule is the one it was.
     func testWithNoFirstDayOnlyAnAgentWithAProcessWaits() throws {
         let coordinator = try makeCoordinator(sessionLive: false, lamps: { nil })

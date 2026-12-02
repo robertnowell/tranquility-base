@@ -959,6 +959,75 @@ public final class QueueStore: Sendable {
         }
     }
 
+    /// The turns that wait under the lamp rule (ruling 7, 30 Nov 2026): the
+    /// last undismissed turn of each agent in the on file, and each turn that
+    /// arrived since the first day.
+    ///
+    /// The lamp rule is the condition of the query, and the limit is counted
+    /// after `keep` (ruling 8, 2 Dec 2026). `waitingSessions` takes the
+    /// newest 200 rows before any filter runs. Measured 1 Dec 2026 on
+    /// Robert's Mac: 189 of those 200 were scheduled runs that the filter
+    /// then removed, row 200 was 6.8 days old, and 4 of 15 lit agents with an
+    /// owed turn were at ranks 291 to 3047. A lit agent left the list about 7
+    /// days after its last turn, and ruling 7 says no age turns a lamp off.
+    ///
+    /// - `on`: the on file. No limit: the person chose each one, and each
+    ///   has at most one row here.
+    /// - `since`: the first day. Rows this new are read newest first, and
+    ///   `limit` counts only the rows `keep` accepts, so scheduled runs
+    ///   cannot push a person's agent out.
+    /// - `keep`: which rows are a person's agent. It is the caller's, because
+    ///   the answer is in the transcript and not in this database.
+    ///
+    /// Newest first, like `waitingSessions`.
+    public func litWaitingSessions(
+        on: Set<String>, since: Date, limit: Int = 200,
+        keep: (WaitingSession) -> Bool
+    ) throws -> [WaitingSession] {
+        let sinceMs = Int64(since.timeIntervalSince1970 * 1000)
+        let ids = on.sorted()
+        // One entry, and the lamp rule rides the token: a lamp click must not
+        // be answered from the rows of the rule before it.
+        let variant = "\(limit)|\(sinceMs)|\(ids.joined(separator: ","))"
+        let select = """
+            SELECT l.sessionId, l.latestId, l.createdAtMs, l.cwd, l.tty,
+                   l.promptId, l.transcriptPath, l.lastAssistantMessage,
+                   l.notificationMatcher, l.summaryText, l.hookEvent, l.earlierThisTurn,
+                   cs.callsign, b.topic AS briefTopic,
+                   c.heardThrough AS heardThrough
+            FROM latest_per_session l
+            LEFT JOIN session_cursor c ON c.sessionId = l.sessionId
+            LEFT JOIN session_callsign cs ON cs.sessionId = l.sessionId
+            LEFT JOIN brief b ON b.eventRowid = l.latestId
+            WHERE l.hookEvent = ?
+              AND l.latestId > coalesce(c.dismissedThrough, 0)
+            """
+        return try dbQueue.read { db in
+            let token = try Self.changeToken(db) + "|" + variant
+            if let hit: [WaitingSession] = reads.get("litWaitingSessions", token) { return hit }
+            let idList = String(data: try JSONEncoder().encode(ids), encoding: .utf8) ?? "[]"
+            var rows = try WaitingSession.fetchAll(db, sql: select + """
+
+                  AND l.sessionId IN (SELECT value FROM json_each(?))
+                """, arguments: [HookEventKind.stop.rawValue, idList]).filter(keep)
+            let recent = try WaitingSession.fetchCursor(db, sql: select + """
+
+                  AND l.createdAtMs >= ?
+                  AND l.sessionId NOT IN (SELECT value FROM json_each(?))
+                ORDER BY l.latestId DESC
+                """, arguments: [HookEventKind.stop.rawValue, sinceMs, idList])
+            var kept = 0
+            while kept < limit, let row = try recent.next() {
+                guard keep(row) else { continue }
+                rows.append(row)
+                kept += 1
+            }
+            rows.sort { $0.latestId > $1.latestId }
+            reads.put("litWaitingSessions", token, rows)
+            return rows
+        }
+    }
+
     /// How many sessions are waiting ON THE USER. Identical predicate to
     /// `waitingSessions`, so the badge and the keypress can never disagree —
     /// they used to, and the badge read "2 waiting" while nothing could be

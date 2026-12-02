@@ -92,7 +92,7 @@ public enum LampSwitch {
         guard let data = try? JSONEncoder().encode(Since(since: date.timeIntervalSince1970))
         else { return }
         try? PrivateStorage.createDirectory(at: url.deletingLastPathComponent())
-        try? data.write(to: url)
+        try? data.write(to: url, options: .atomic)
         PrivateStorage.protect(url)
     }
 
@@ -143,7 +143,7 @@ public enum LampSwitch {
             .appendingPathExtension("before-first-day.json")
         if !FileManager.default.fileExists(atPath: before.path),
            let old = try? Data(contentsOf: onUrl) {
-            try? old.write(to: before)
+            try? old.write(to: before, options: .atomic)
             PrivateStorage.protect(before)
         }
         save(on, to: onUrl)
@@ -207,7 +207,7 @@ public enum LampSwitch {
     public static func save(_ ids: Set<String>, to url: URL = LampSwitch.url) {
         guard let data = try? JSONEncoder().encode(ids.sorted()) else { return }
         try? PrivateStorage.createDirectory(at: url.deletingLastPathComponent())
-        try? data.write(to: url)
+        try? data.write(to: url, options: .atomic)
         PrivateStorage.protect(url)
     }
 
