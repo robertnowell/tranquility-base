@@ -48,6 +48,23 @@ public enum LaunchGreeting {
     /// this sitting, not one worth a file on disk.
     public static func nextLine() -> String { lines[turn.next() % lines.count] }
 
+    /// What the card says when the launch continues another agent.
+    ///
+    /// Ruled 2 Dec 2026, on a picture of the card: a clone opened on the
+    /// directory's name over "What would you like to work on?", the same
+    /// card as a new agent, and it read as a launch that had lost the
+    /// conversation. A fork sends no handoff message, so the card is the
+    /// only place that says what the new agent holds. The card's title is
+    /// the clone's own name; this is the line under it.
+    public static func continuationLine(sourceName: String) -> String {
+        "This continues \u{201C}\(sourceName)\u{201D}. What should it do next?"
+    }
+
+    /// What is spoken for a continuation. One fixed sentence, because the
+    /// greeting is played from a cache keyed by voice and sentence: a
+    /// source's name in it would be a new rendering for every clone.
+    public static let continuationSpoken = "This continues the agent you picked. What should it do next?"
+
     private static let turn = Turn()
 
     final class Turn: @unchecked Sendable {
