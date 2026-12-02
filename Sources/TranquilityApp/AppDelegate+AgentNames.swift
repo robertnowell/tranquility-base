@@ -53,7 +53,7 @@ extension AppDelegate {
     /// continuation is: a pasted-log agent is still named from the
     /// instruction its first message carries.
     func noteLaunchedContinuation(_ sessionId: String, _ continuation: AgentHandoff.Continuation,
-                                  carriesHandoff: Bool) {
+                                  carriesHandoff: Bool, shownAs cardName: String? = nil) {
         // A fork registers under a new id. If the harness ever answers with
         // the source's own, there is nothing to file and the source must not
         // be renamed as its own copy.
@@ -63,7 +63,15 @@ extension AppDelegate {
             return
         }
         fileContinuedAgent(sessionId, continuation)
-        if !carriesHandoff { nameContinuedAgent(sessionId, continuation) }
+        if !carriesHandoff { nameContinuedAgent(sessionId, continuation, shownAs: cardName) }
+    }
+
+    /// The name a continuation's card opens with: its source's name and a
+    /// number. Chosen when the card opens, before the agent has an id, so
+    /// the card and the grid row say the same thing.
+    func nameForContinuation(of sourceName: String, names: AgentNameStore = .shared) -> String {
+        AgentNamer.fallback(sourceName: sourceName,
+                            taken: hud.namesOnTheGrid + names.current.names.values.map(\.name))
     }
 
     func fileContinuedAgent(_ sessionId: String, _ continuation: AgentHandoff.Continuation) {
@@ -86,11 +94,16 @@ extension AppDelegate {
     /// Once per agent: a name already given, by the user or by an earlier
     /// call, is left alone.
     func nameContinuedAgent(_ sessionId: String, _ continuation: AgentHandoff.Continuation,
-                            names: AgentNameStore = .shared, useModel: Bool = true) {
+                            names: AgentNameStore = .shared, useModel: Bool = true,
+                            shownAs cardName: String? = nil) {
         let origin = SessionLineage.lastKnownOrigin
         guard names.current.entry(for: sessionId, origin: origin) == nil else { return }
         let taken = hud.namesOnTheGrid + names.current.names.values.map(\.name)
-        let fallback = AgentNamer.fallback(sourceName: continuation.sourceName, taken: taken)
+        // The name its card already showed, unless another agent took that
+        // name while this one was starting: two clones of one source, begun
+        // together, both open on the same number.
+        let fallback = cardName.flatMap { AgentNamer.collides($0, with: taken) ? nil : $0 }
+            ?? AgentNamer.fallback(sourceName: continuation.sourceName, taken: taken)
         let instruction = continuation.instruction
 
         func give(_ name: String, by how: String) {

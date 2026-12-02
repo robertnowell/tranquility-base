@@ -206,6 +206,18 @@ extension StatusHUD {
             && AgentNamer.fallback(sourceName: fork.sourceName, taken: namesOnTheGrid)
                 == "Mirai button colour 2"
 
+        // The card a continuation opens on says what it is: the clone's own
+        // name where a new agent has its directory, and its source in the
+        // line under it. Last, because it takes the stage from the grid.
+        let cardName = AgentNamer.fallback(sourceName: fork.sourceName, taken: namesOnTheGrid)
+        let cardOpened = showGreeting(
+            line: LaunchGreeting.continuationLine(sourceName: fork.sourceName), label: cardName)
+        let cardNamesTheCloneAndItsSource = cardOpened
+            && titleLabel.stringValue.contains("Mirai button colour 2")
+            && bodyLabel.stringValue.contains("\u{201C}Mirai button colour\u{201D}")
+            && LaunchGreeting.continuationSpoken.contains("Mirai") == false
+        settleLaunchCard()
+
         // And it survives the process: a second store on the same file.
         let survivesARelaunch = AgentNameStore(url: names.url).current.name(for: "drill-names-c")
             == "Mirai button colour"
@@ -228,6 +240,7 @@ extension StatusHUD {
             ("aCloneTheUserFiledIsNotMoved", filedCloneIsNotMoved),
             ("aHandoffSentAloneStillFiles", handoffAloneStillFiles),
             ("aForkWithNoHandoffMessageStillFiles", forkStillFiles),
+            ("aContinuationsCardNamesTheCloneAndItsSource", cardNamesTheCloneAndItsSource),
         ])
     }
 }
