@@ -1744,10 +1744,32 @@ extension AppDelegate {
     /// "we want to make it easy for user to resume it"). The tap does what a
     /// reply of "continue" does, through the same reply code: it starts the
     /// agent's process and delivers the word.
+    ///
+    /// One stopped turn gets one "continue". Measured 2 Dec 2026 in the live
+    /// test: five taps in seven seconds on one row sent the word five times,
+    /// because the start took 27 s and the row stayed amber for 4 s after
+    /// the word arrived. A tap while the first is on its way, or just after
+    /// it arrived, shows the receipt and sends nothing.
     func continueStoppedTurn(_ sessionId: String, name: String) {
+        guard ContinueTaps.shared.begin(sessionId, now: Date()) else {
+            Permissions.log("continue: \(sessionId.prefix(8)) tapped again; the first "
+                + "continue is on its way or has just arrived, nothing sent")
+            hud.showReceipt(.opening(name))
+            return
+        }
         Track.record("turn_continued", ["agent_id": Track.hash(sessionId), "via": "tap"])
         Permissions.log("continue: \(sessionId.prefix(8)) tapped, sending continue")
-        Task { @MainActor in _ = await self.sendTyped("continue", to: sessionId) }
+        Task { @MainActor in
+            let outcome = await self.sendTyped("continue", to: sessionId)
+            // Queued counts: the word is held for the end of a turn that is
+            // running, and a second one would only queue behind it.
+            let arrived: Bool
+            switch outcome {
+            case .dispatched?, .queued?: arrived = true
+            default: arrived = false
+            }
+            ContinueTaps.shared.finished(sessionId, arrived: arrived, now: Date())
+        }
     }
 
     /// Focus a live session — tmux attach, or a Terminal.app tab for a
@@ -2315,7 +2337,8 @@ extension AppDelegate {
                     if thenGoTo { self.goToSession(sessionId, reviveIfGone: false) }
                 }
             } else if how == .resumed, let pane {
-                await self.sayNeverRegistered(sessionId: sessionId, name: name, pane: pane, cwd: cwd)
+                await self.sayNeverRegistered(sessionId: sessionId, name: name, pane: pane,
+                                              cwd: cwd, openItsTerminal: thenGoTo)
             } else {
                 // Attached or adopted, and no pid to show for it: the card
                 // keeps its receipt and loses its door.
@@ -2328,14 +2351,18 @@ extension AppDelegate {
             // now" on Codex's update chooser).
             Permissions.log("revive: \(short) is waiting on a question, not resumed. "
                 + "Its screen says: " + screen)
-            let opened = SessionLauncher.showPane(
-                pane: pane, why: "the revive stopped on a question only a person answers")
+            // Only Go to Agent opens a terminal (ruled 2 Dec 2026). Every
+            // other start says what the pane asks and leaves the door on
+            // the row.
+            let opened = thenGoTo && SessionLauncher.showPane(
+                pane: pane, why: "Go to Agent stopped on a question only a person answers")
             await MainActor.run {
                 self.hud.showResult(
                     "\(name) is waiting for you. \(says)"
                     + (opened ? " I opened its terminal."
-                              : " I couldn't open its terminal; it is in tmux pane "
-                                + pane.paneId + "."))
+                       : thenGoTo ? " I couldn't open its terminal; it is in tmux pane "
+                                    + pane.paneId + "."
+                       : " Go to Agent opens its terminal."))
             }
 
         case .heldBy(let holders, _):
@@ -2347,9 +2374,9 @@ extension AppDelegate {
             let pane = ResumeGuard.routablePane(among: holders)
             let asked = pane.map { SessionLauncher.paneQuestion(pane: $0, adapter: adapter) }
                 ?? (says: nil, tail: "")
-            let opened = pane.map {
-                SessionLauncher.showPane(pane: $0, why: "a revive found it already running")
-            } ?? false
+            let opened = thenGoTo && (pane.map {
+                SessionLauncher.showPane(pane: $0, why: "Go to Agent found it already running")
+            } ?? false)
             Permissions.log("revive: \(short) is already running"
                 + (holders.first.map { " as pid \($0.pid)" } ?? "")
                 + (pane.map { " at \($0.paneTty)" } ?? ", in no pane this app can raise")
@@ -2360,7 +2387,7 @@ extension AppDelegate {
                 self.hud.showResult(
                     "\(name) is already running"
                     + (asked.tail.isEmpty ? "." : " and its screen shows this: \(asked.tail)")
-                    + (pane == nil ? " I can't find its terminal to open." : ""),
+                    + (pane == nil && thenGoTo ? " I can't find its terminal to open." : ""),
                     about: holders.first.map { (sessionId: sessionId, pid: $0.pid, label: name) })
             }
 
@@ -2421,7 +2448,7 @@ extension AppDelegate {
     /// "needs me what?"). The card states what was measured, which is true
     /// for every dialog nobody has named yet.
     private func sayNeverRegistered(sessionId: String, name: String, pane: TmuxPaneAddress,
-                                    cwd: String) async {
+                                    cwd: String, openItsTerminal: Bool) async {
         let launch = HarnessLaunch.forExistingSession(sessionId)
         let asked = SessionLauncher.paneQuestion(pane: pane, adapter: launch.adapter)
         let screen = asked.tail
@@ -2429,15 +2456,18 @@ extension AppDelegate {
         Permissions.log("revive: \(sessionId.prefix(8)) launched but never registered "
             + "(pid \(pid.map(String.init) ?? "unknown")). "
             + (asked.says.map { "It is on a question this app knows: \($0) " } ?? "")
-            + "Opening a window. Its screen says: "
+            + (openItsTerminal ? "Opening a window. " : "No window, the act was not Go to Agent. ")
+            + "Its screen says: "
             + (screen.isEmpty ? "(nothing readable)" : screen))
-        let opened = SessionLauncher.showPane(
+        // Only Go to Agent opens a terminal (ruled 2 Dec 2026). The card
+        // carries the pid, so it has the Go to Agent door either way.
+        let opened = openItsTerminal && SessionLauncher.showPane(
             pane: pane,
-            why: "the revive never registered, and its screen is the only thing that knows why")
+            why: "the start never registered, and its screen is the only thing that knows why")
         let manual = SessionLauncher.manualRevival(sessionId: sessionId, directory: cwd, launch: launch)
         await MainActor.run {
             // The clipboard is the fallback for when no window could open.
-            if !opened {
+            if openItsTerminal && !opened {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(manual, forType: .string)
             }
@@ -2446,7 +2476,7 @@ extension AppDelegate {
                  ? "\(name) didn't start."
                  : "\(name) is up but hasn't started. It's waiting on this:")
                 + (screen.isEmpty ? "" : " " + screen)
-                + (opened || pid == nil ? ""
+                + (opened || pid == nil || !openItsTerminal ? ""
                    : " I couldn't open its terminal; the command that starts "
                      + "it by hand is on your clipboard."),
                 about: (sessionId: sessionId, pid: pid, label: name))

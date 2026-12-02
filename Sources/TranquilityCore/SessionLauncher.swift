@@ -378,7 +378,10 @@ public enum SessionLauncher {
         // the pane self-closes and leaves nothing to find.
 
         if acceptTrustPrompt {
-            watchForTrustPrompt(pane: pane, adapter: adapter, answerResumePrompt: resuming)
+            // A start of an agent that already exists opens no window (ruled
+            // 2 Dec 2026: "only go to agent should open the terminal").
+            watchForTrustPrompt(pane: pane, adapter: adapter, answerResumePrompt: resuming,
+                                opensWindow: !resuming)
         }
         if let sessionId {
             Self.recordLaunch(sessionId: sessionId, pane: pane, adapter: adapter,
@@ -1611,6 +1614,7 @@ public enum SessionLauncher {
     public static func watchForTrustPrompt(
         pane: TmuxPaneAddress, adapter: any HarnessAdapter = ClaudeCodeAdapter(),
         answerResumePrompt: Bool = false,
+        opensWindow: Bool = true,
         onNeedsHuman: (@Sendable (String) -> Void)? = nil
     ) {
         guard let spec = adapter.trustPrompt else { return }
@@ -1651,6 +1655,20 @@ public enum SessionLauncher {
                 // needs the human's own decision is not "resumed" until
                 // they can see it (ruled 23 Aug — see the needle's own
                 // comment on `ClaudeCodeAdapter.trustPrompt`).
+                //
+                // Not for a start of an agent that already exists (ruled 2 Dec
+                // 2026: "i would like to not open the terminal window when
+                // reviving an agent, only go to agent should open the
+                // terminal"). Measured that day in app.log: 14 of 33 watches
+                // ended on "a screen this launcher does not know", and for a
+                // resumed agent that screen is its own finished turn. The row
+                // wears the lamp of an agent that waits, and Go to Agent
+                // opens the pane.
+                guard opensWindow else {
+                    Self.trace?("newSession: \(pane.sessionName) was left with no window; "
+                        + "a start opens none, and Go to Agent opens it")
+                    return
+                }
                 let opened = TerminalTabFocus.attachFreshSync(pane: pane)
                 if opened != .focused {
                     Self.trace?("newSession: \(pane.sessionName) needed a human — opening a "
