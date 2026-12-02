@@ -1139,7 +1139,7 @@ case "reconcile":
         // index file of the caller's choosing, so nothing the running app owns
         // is touched. Prints what a pass read and what a query answers.
         guard args.count > 2 else {
-            print("usage: tbase past-search <index.sqlite> <words...> [--relevant]"); break
+            print("usage: tbase past-search <index.sqlite> <words...> [--relevant]  (words in double quotes match as a phrase)"); break
         }
         let order: SessionKeywordIndex.Order = args.contains("--relevant") ? .relevant : .recent
         let words = args.dropFirst(2).filter { !$0.hasPrefix("--") }.joined(separator: " ")
