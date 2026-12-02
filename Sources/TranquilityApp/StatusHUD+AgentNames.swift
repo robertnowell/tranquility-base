@@ -195,6 +195,17 @@ extension StatusHUD {
         let handoffAloneStillFiles = alone?.instruction == ""
             && alone.flatMap { fileContinuedAgent("drill-names-g", $0) } == "mirai"
 
+        // A native fork sends no handoff message at all. The launch states
+        // what it continued, and the fork joins the folder all the same and
+        // has a numbered name waiting for it.
+        let fork = AgentHandoff.Continuation(sourceName: "Mirai button colour",
+                                             sourceSessionId: "drill-names-c")
+        let forkStillFiles = fork.instruction.isEmpty
+            && fileContinuedAgent("drill-names-h", fork) == "mirai"
+            && folders.current.folder(of: "drill-names-h")?.id == "mirai"
+            && AgentNamer.fallback(sourceName: fork.sourceName, taken: namesOnTheGrid)
+                == "Mirai button colour 2"
+
         // And it survives the process: a second store on the same file.
         let survivesARelaunch = AgentNameStore(url: names.url).current.name(for: "drill-names-c")
             == "Mirai button colour"
@@ -216,6 +227,7 @@ extension StatusHUD {
             ("aLooseSourceLeavesItLoose", looseSourceLeavesItLoose),
             ("aCloneTheUserFiledIsNotMoved", filedCloneIsNotMoved),
             ("aHandoffSentAloneStillFiles", handoffAloneStillFiles),
+            ("aForkWithNoHandoffMessageStillFiles", forkStillFiles),
         ])
     }
 }

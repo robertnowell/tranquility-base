@@ -39,6 +39,33 @@ extension AppDelegate {
         nameContinuedAgent(sessionId, continuation)
     }
 
+    /// A terminal agent started from "Continue work with" has registered.
+    ///
+    /// Since 16 Nov a same-harness continuation is a native fork, and a fork
+    /// sends no handoff message. The first-message hook reads that message,
+    /// so it never saw a fork: the commonest clone stayed loose and wore its
+    /// source's title. The launch knows what it continued, so it says so
+    /// here, at the first moment the new id exists.
+    ///
+    /// Every continuation is filed here, which also puts a pasted-log one in
+    /// its folder before its first message instead of after. Only a fork is
+    /// named here, with its source's name and a number, the way a provider's
+    /// continuation is: a pasted-log agent is still named from the
+    /// instruction its first message carries.
+    func noteLaunchedContinuation(_ sessionId: String, _ continuation: AgentHandoff.Continuation,
+                                  carriesHandoff: Bool) {
+        // A fork registers under a new id. If the harness ever answers with
+        // the source's own, there is nothing to file and the source must not
+        // be renamed as its own copy.
+        guard sessionId != continuation.sourceSessionId else {
+            Permissions.log("folders: continuation registered under its source's id "
+                + "\(sessionId.prefix(8)), left alone")
+            return
+        }
+        fileContinuedAgent(sessionId, continuation)
+        if !carriesHandoff { nameContinuedAgent(sessionId, continuation) }
+    }
+
     func fileContinuedAgent(_ sessionId: String, _ continuation: AgentHandoff.Continuation) {
         guard let joined = hud.fileContinuedAgent(sessionId, continuation) else { return }
         Permissions.log("folders: continued agent \(sessionId.prefix(8)) joined folder \(joined)")

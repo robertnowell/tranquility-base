@@ -1494,7 +1494,9 @@ extension AppDelegate {
                     self?.startProviderAgent(destinationProvider, brief: Brief(prompt: fragments.first ?? ""))
                 } else {
                     self?.newSession(directory: directory, command: launchCommand,
-                                     adapter: adapter, initialFragments: fragments, account: SavedAccountStore.shared.account(harness))
+                                     adapter: adapter, initialFragments: fragments, account: SavedAccountStore.shared.account(harness),
+                                     continuing: AgentHandoff.Continuation(
+                                        sourceName: sourceName, sourceSessionId: sourceSessionId))
                 }
             }
         }
@@ -2496,7 +2498,8 @@ extension AppDelegate {
     /// waiting agent, and it says so.
     func newSession(directory dir: String, command: String, greet: Bool = true,
                     adapter: any HarnessAdapter = ClaudeCodeAdapter(),
-                    initialFragments: [String] = [], account: SavedAccount? = nil) {
+                    initialFragments: [String] = [], account: SavedAccount? = nil,
+                    continuing: AgentHandoff.Continuation? = nil) {
         let label = (dir as NSString).lastPathComponent
         let line = LaunchGreeting.nextLine()
         Track.record("agent_launch_requested", ["via": greet ? "new_agent" : "invitation",
@@ -2878,6 +2881,15 @@ extension AppDelegate {
                 await MainActor.run { [weak self] in self?.refreshDropTarget() }
             }
             launch?.resolve(sessionId: sessionId)
+            // A continuation joins its source's folder the moment it has an
+            // id. A fork sends no handoff message, so the first-message hook
+            // never sees one: this is the only place a fork is filed.
+            if let continuing {
+                let carriesHandoff = !initialFragments.isEmpty
+                await MainActor.run { [weak self] in
+                    self?.noteLaunchedContinuation(sessionId, continuing, carriesHandoff: carriesHandoff)
+                }
+            }
             guard greet else { return }
 
             // THE DESTINATION FOLLOWS THE LAUNCH (ruled 19 Aug), and it is
