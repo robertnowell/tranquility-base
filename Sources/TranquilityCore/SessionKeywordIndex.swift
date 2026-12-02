@@ -407,6 +407,51 @@ public actor SessionKeywordIndex {
             .filter { !$0.isEmpty }
     }
 
+    /// What a question requires. Each part is a word, or the words typed
+    /// inside one pair of double quotes, which must stand together in that
+    /// order.
+    ///
+    /// Measured on 240 questions against a real archive (16 Nov): three words
+    /// that may sit anywhere in a conversation match too much, and by Recent
+    /// order the wanted agent was on the first page for 3 of 20 agents over
+    /// ninety days old. Quotes are how a person says "these words, as I said
+    /// them".
+    struct Question: Equatable {
+        var parts: [[String]] = []
+        /// The last word may still be growing, so it matches as a prefix. A
+        /// closing quote ends that: the phrase is finished.
+        var growing = true
+
+        var words: [String] { parts.flatMap { $0 } }
+
+        /// The same question in the index's own query language. Only letters
+        /// and digits reach it, so nothing typed can act as syntax.
+        var expression: String {
+            parts.enumerated().map { i, part in
+                "\"\(part.joined(separator: " "))\"" + (growing && i == parts.count - 1 ? "*" : "")
+            }.joined(separator: " AND ")
+        }
+    }
+
+    /// A text field can turn a typed quote into a curled one, so both count.
+    private static let quoteMarks: Set<Character> = ["\"", "\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}"]
+
+    static func question(_ text: String) -> Question {
+        var question = Question()
+        // Split on quote marks: every second piece was typed inside quotes.
+        let pieces = text.split(omittingEmptySubsequences: false) { quoteMarks.contains($0) }
+        var lastQuotedAndClosed = false
+        for (i, piece) in pieces.enumerated() {
+            let found = words(String(piece))
+            guard !found.isEmpty else { continue }
+            let quoted = i % 2 == 1
+            if quoted { question.parts.append(found) } else { question.parts += found.map { [$0] } }
+            lastQuotedAndClosed = quoted && i < pieces.count - 1
+        }
+        question.growing = !lastQuotedAndClosed
+        return question
+    }
+
     private struct Hit {
         let rowid: Int64
         let session: String
@@ -419,7 +464,8 @@ public actor SessionKeywordIndex {
     /// One match per session, ordered.
     ///
     /// Every word is required, and the last one may be a prefix, so results
-    /// narrow as you type. `recent` orders by the newest passage that matched
+    /// narrow as you type. Words inside double quotes are required together,
+    /// in that order. `recent` orders by the newest passage that matched
     /// and shows that passage. `relevant` orders by where the words matched
     /// (the name, then your words, then the agent's) and shows the best one.
     ///
@@ -429,12 +475,10 @@ public actor SessionKeywordIndex {
     public nonisolated func search(_ query: String, order: Order = .relevant,
                                    limit: Int = 300, excerpts: Int = .max) throws -> [Match] {
         try Task.checkCancellation()
-        let tokens = Self.words(query)
-        guard !tokens.isEmpty else { return [] }
-        let expression = tokens.enumerated().map { i, word in
-            "\"\(word)\"" + (i == tokens.count - 1 ? "*" : "")
-        }.joined(separator: " AND ")
-        let phrase = tokens.joined(separator: " ")
+        let question = Self.question(query)
+        guard !question.parts.isEmpty else { return [] }
+        let expression = question.expression
+        let phrase = question.words.joined(separator: " ")
         return try store.database().read { db in
             var hits: [Hit] = try Row.fetchAll(db, sql: """
                 SELECT m.id AS id, m.session AS session, m.role AS role, m.at AS at,
@@ -449,10 +493,11 @@ public actor SessionKeywordIndex {
             guard !hits.isEmpty else { return [] }
             // The phrase tier asks the same inverted index, never a second
             // scan through every matching conversation on a keystroke.
-            if tokens.count > 1 {
+            // One part is already one phrase, quoted or a single word.
+            if question.parts.count > 1 {
                 let together = Set(try Int64.fetchAll(db,
                     sql: "SELECT rowid FROM message_fts WHERE message_fts MATCH ?",
-                    arguments: ["\"\(phrase)\"*"]))
+                    arguments: ["\"\(phrase)\"" + (question.growing ? "*" : "")]))
                 for i in hits.indices { hits[i].phrase = together.contains(hits[i].rowid) }
             } else {
                 for i in hits.indices { hits[i].phrase = true }
