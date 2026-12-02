@@ -77,6 +77,68 @@ final class SessionKeywordIndexTests: XCTestCase {
         XCTAssertTrue(try index.search("\" OR ( - *)").isEmpty, "query syntax is treated as literal words")
     }
 
+    func testWordsInQuotesMustStandTogetherInThatOrder() async throws {
+        let dir = try folder()
+        let index = SessionKeywordIndex()
+        try await index.refresh(sources: [
+            try session("together", title: "Checkout attribution", in: dir,
+                        [("user", "Delete the abandoned cart after a purchase.", now.addingTimeInterval(-90 * 86_400))]),
+            try session("apart", title: "Store cleanup", in: dir,
+                        [("user", "The cart was abandoned, so the purchase never happened.", now)])])
+        // Without quotes the words may sit anywhere, and the newer agent leads.
+        XCTAssertEqual(try index.search("abandoned cart", order: .recent).map(\.id), ["apart", "together"])
+        // With quotes only the agent that said them together is left, in either order.
+        for order in SessionKeywordIndex.Order.allCases {
+            XCTAssertEqual(try index.search("\"abandoned cart\"", order: order).map(\.id), ["together"])
+        }
+        XCTAssertTrue(try index.search("\"cart abandoned\"").isEmpty, "the order of the words counts")
+        // A quoted phrase and a loose word are both required.
+        XCTAssertEqual(try index.search("\"abandoned cart\" purchase").map(\.id), ["together"])
+        XCTAssertTrue(try index.search("\"abandoned cart\" happened").isEmpty)
+        XCTAssertEqual(try index.search("happened \"cart was abandoned\"").map(\.id), ["apart"])
+        // The passage shown is the one that holds the phrase.
+        let shown = try XCTUnwrap(try index.search("\"abandoned cart\"").first)
+        XCTAssertEqual(shown.role, .user)
+        XCTAssertTrue(shown.excerpt.contains(SessionKeywordIndex.Match.open))
+        XCTAssertTrue(shown.excerpt.contains("abandoned") && shown.excerpt.contains("cart"))
+    }
+
+    func testAnOpenQuoteNarrowsAsYouTypeAndAClosedOneIsFinished() async throws {
+        let dir = try folder()
+        let index = SessionKeywordIndex()
+        try await index.refresh(sources: [
+            try session("together", title: "Checkout attribution", in: dir,
+                        [("user", "Delete the abandoned cart after a purchase.", now)])])
+        XCTAssertEqual(try index.search("\"abandoned ca").map(\.id), ["together"], "still typing the phrase")
+        XCTAssertTrue(try index.search("\"abandoned ca\"").isEmpty, "a closed quote ends the last word")
+        XCTAssertEqual(try index.search("\"abandoned cart\" purch").map(\.id), ["together"],
+                       "a loose word after a phrase still narrows as it is typed")
+        // A text field may curl the quotes it is given.
+        XCTAssertEqual(try index.search("\u{201C}abandoned cart\u{201D}").map(\.id), ["together"])
+        XCTAssertTrue(try index.search("\u{201C}cart abandoned\u{201D}").isEmpty)
+        // Quotes around nothing ask for nothing.
+        XCTAssertTrue(try index.search("\"\"").isEmpty)
+        XCTAssertEqual(try index.search("\"\" cart").map(\.id), ["together"])
+    }
+
+    func testAQuestionIsReadIntoWordsAndPhrases() {
+        typealias Question = SessionKeywordIndex.Question
+        XCTAssertEqual(SessionKeywordIndex.question("abandoned carts"),
+                       Question(parts: [["abandoned"], ["carts"]], growing: true))
+        XCTAssertEqual(SessionKeywordIndex.question("fix \"Abandoned Cart\""),
+                       Question(parts: [["fix"], ["abandoned", "cart"]], growing: false))
+        XCTAssertEqual(SessionKeywordIndex.question("\"abandoned cart\" fix"),
+                       Question(parts: [["abandoned", "cart"], ["fix"]], growing: true))
+        XCTAssertEqual(SessionKeywordIndex.question("\"abandoned ca"),
+                       Question(parts: [["abandoned", "ca"]], growing: true))
+        XCTAssertEqual(SessionKeywordIndex.question("\"one two\" \"three four\"").expression,
+                       "\"one two\" AND \"three four\"")
+        XCTAssertEqual(SessionKeywordIndex.question("one \"two three").expression,
+                       "\"one\" AND \"two three\"*")
+        // Nothing typed can act as query syntax: only letters and digits pass.
+        XCTAssertEqual(SessionKeywordIndex.question("\" OR ( - *)").expression, "\"or\"*")
+    }
+
     func testRelevantRanksExactNameThenYourPhraseThenTheAgentsAndRecentRanksByTime() async throws {
         let dir = try folder()
         let index = SessionKeywordIndex()
