@@ -1714,7 +1714,10 @@ extension StatusHUD {
 
         // The collapsed strip. Three properties, and the third is the ruling.
         let mixed: [SessionRow] = [
-            .init(id: "a", name: "promotions copy", aux: "a8323d60", lamp: .ready),
+            .init(id: "a", name: "promotions copy", aux: "a8323d60", lamp: .ready,
+                  read: .unread),
+            // A quiet agent is green too (ruling 6) and is not counted.
+            .init(id: "q", name: "quiet agent", aux: "5d0c1a77", lamp: .ready),
             .init(id: "b", name: "syndit", aux: "9ca8815c", lamp: .running),
             .init(id: "c", name: "tranquility base", aux: "6bfb2087", lamp: .working),
             .init(id: "d", name: "kopi", aux: "0f2ea0d4", lamp: .running),
@@ -1742,8 +1745,9 @@ extension StatusHUD {
         // land before measuring — a drill that reads mid-animation measures
         // nothing, which is how the first version passed on a broken panel.
         settleAnimations()
-        // The pill counts unread greens only: five rows in, one is green,
-        // and the working, fault and idle rows do not count.
+        // The pill counts unread greens only: six rows in, one holds an
+        // unheard turn, and the quiet green, working, fault and idle rows do
+        // not count.
         let countsOnlyUnreadGreens = collapsedUnreadCount == 1
         panel?.contentView?.layoutSubtreeIfNeeded()
         panel?.displayIfNeeded()
