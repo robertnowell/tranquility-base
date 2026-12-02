@@ -6,6 +6,14 @@
     <description>Updates for Tranquility Base.</description>
     <language>en</language>
     <item>
+      <title>Version 0.3.1520</title>
+      <sparkle:version>1520</sparkle:version>
+      <sparkle:shortVersionString>0.3.1520</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 02 Dec 2026 02:13:43 +0000</pubDate>
+      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1520-5a5b6fe5c/TranquilityBase-0.3.1520.dmg" type="application/octet-stream" length="47456835" sparkle:edSignature="pAdlhSOxbveFM8EyTlaP3A7i0u74K7Mm8XqGYMAITrJ/yDIkRcGXMGhRBqKOEQSbE36Byh2THxcJ4w2yr8bdBw==" />
+    </item>
+    <item>
       <title>Version 0.3.1519</title>
       <sparkle:version>1519</sparkle:version>
       <sparkle:shortVersionString>0.3.1519</sparkle:shortVersionString>
@@ -77,16 +85,8 @@
       <pubDate>Thu, 12 Nov 2026 02:37:22 +0000</pubDate>
       <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1505-ad48eba1d/TranquilityBase-0.3.1505.dmg" type="application/octet-stream" length="46952103" sparkle:edSignature="/hwTK4j7fxznvN+yEK+tVONixumdK2Rb721eP2Q13yW5i8u14UZ0Mgt4tF3VanDf46ZYivexHuqDEB1FOjxeAA==" />
     </item>
-    <item>
-      <title>Version 0.3.1504</title>
-      <sparkle:version>1504</sparkle:version>
-      <sparkle:shortVersionString>0.3.1504</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <pubDate>Thu, 12 Nov 2026 02:17:44 +0000</pubDate>
-      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1504-99e06ec90/TranquilityBase-0.3.1504.dmg" type="application/octet-stream" length="47531953" sparkle:edSignature="KSquS4oNIujomjExUDILLv/cccImZlt56jYFH+ZDO3jyHxikbwqKjk2MhRnDhFW1wW41cJwK9YscE+2V/9KGBA==" />
-    </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 8j5TgVN8G/AXv/tL3qf+dcmUJzmUt8gLYybcTPcBuj0RNFOitTI6a7i4nS/KlW4oX1MN5Qt65anrrAcDtF+eCA==
+edSignature: Nf0WogDiPnr8/r4AvN3YIrFDCNxhA6ghrPb8Ai8c3eiTkVrAd9YUrN9OeAmOs89wI715tzWl+v3UPWRkrH63CQ==
 length: 6457
 -->
