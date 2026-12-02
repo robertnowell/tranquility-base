@@ -70,22 +70,53 @@ public enum AgentHandoff {
     /// A native fork needs the same harness reading the same store: a saved
     /// account keeps its transcripts under its own config directory, so a
     /// fork into another account would look for a session that is not there.
+    ///
+    /// No directory means the harness's own default store. The first
+    /// version compared the two values as given, and the app gave it a
+    /// source bound to `~/.claude` by path and a default destination with
+    /// no account, so no directory at all. Those are one store, they
+    /// compared unequal, and the first real same-harness continuation
+    /// (1 Dec 2026, on the release build) pasted the log when it should
+    /// have forked. All 778 bindings on that Mac named the default store.
     public static func carry(
         sourceBackend: String,
         destination: any HarnessAdapter,
         sourceSessionId: String,
         sourceConfigDirectory: String?,
-        destinationConfigDirectory: String?
+        destinationConfigDirectory: String?,
+        defaultConfigDirectory: String = SavedAccountStore.defaultRoot.path
     ) -> Carry {
-        func standard(_ path: String?) -> String? {
-            path.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        // Canonical, as the account store compares roots: a symlinked
+        // profile is the store it points at.
+        func store(_ path: String?) -> String {
+            URL(fileURLWithPath: path ?? defaultConfigDirectory)
+                .standardizedFileURL.resolvingSymlinksInPath().path
         }
         guard sourceBackend == destination.id,
-              standard(sourceConfigDirectory) == standard(destinationConfigDirectory),
+              store(sourceConfigDirectory) == store(destinationConfigDirectory),
               let arguments = destination.forkArguments(sessionId: sourceSessionId),
               !arguments.isEmpty
         else { return .pastedLog }
         return .nativeFork(arguments: arguments)
+    }
+
+    /// The carry the app chooses for a source session and a New Agent
+    /// selection, read from the two stores the app reads. `tbase
+    /// handoff-carry` prints it, so the rule can be checked against the
+    /// bindings a Mac really holds and not only against a fixture.
+    public static func carry(
+        sourceSessionId: String,
+        sourceBackend: String,
+        destinationSelection: String,
+        bindings: SessionAccountStore = .shared,
+        accounts: SavedAccountStore = .shared
+    ) -> Carry {
+        carry(
+            sourceBackend: sourceBackend,
+            destination: KnownHarnesses.adapter(for: accounts.backend(destinationSelection)),
+            sourceSessionId: sourceSessionId,
+            sourceConfigDirectory: bindings.binding(sourceSessionId)?.configDirectory,
+            destinationConfigDirectory: accounts.account(destinationSelection)?.configDirectory)
     }
 
     /// How much of the log rides the first message, in tokens.
