@@ -83,6 +83,62 @@ final class AgentHandoffTests: XCTestCase {
             .pastedLog)
     }
 
+    /// The case the first version missed, and the only one the app ever
+    /// produced: every binding on the Mac it shipped to names the default
+    /// store by path, and the default destination names no store at all.
+    func testASourceBoundToTheDefaultStoreForksIntoTheDefaultDestination() {
+        let claude = ClaudeCodeAdapter()
+        let fork = AgentHandoff.Carry.nativeFork(arguments: ["--resume", "abc", "--fork-session"])
+        XCTAssertEqual(
+            AgentHandoff.carry(sourceBackend: "claude-code", destination: claude, sourceSessionId: "abc",
+                               sourceConfigDirectory: "/Users/x/.claude", destinationConfigDirectory: nil,
+                               defaultConfigDirectory: "/Users/x/.claude"),
+            fork)
+        XCTAssertEqual(
+            AgentHandoff.carry(sourceBackend: "claude-code", destination: claude, sourceSessionId: "abc",
+                               sourceConfigDirectory: nil, destinationConfigDirectory: "/Users/x/.claude/",
+                               defaultConfigDirectory: "/Users/x/.claude"),
+            fork)
+        // The other side of the rule: a source in a saved account's store
+        // does not fork into the default one, and the reverse.
+        XCTAssertEqual(
+            AgentHandoff.carry(sourceBackend: "claude-code", destination: claude, sourceSessionId: "abc",
+                               sourceConfigDirectory: "/Users/x/.claude-work", destinationConfigDirectory: nil,
+                               defaultConfigDirectory: "/Users/x/.claude"),
+            .pastedLog)
+        XCTAssertEqual(
+            AgentHandoff.carry(sourceBackend: "claude-code", destination: claude, sourceSessionId: "abc",
+                               sourceConfigDirectory: "/Users/x/.claude", destinationConfigDirectory: "/Users/x/.claude-work",
+                               defaultConfigDirectory: "/Users/x/.claude"),
+            .pastedLog)
+    }
+
+    func testTheCarryReadFromTheStoresForksASessionBoundToTheDefaultStore() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("handoff-carry-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let bindings = SessionAccountStore(fileURL: directory.appendingPathComponent("session-accounts.json"))
+        let accounts = SavedAccountStore(fileURL: directory.appendingPathComponent("saved-accounts.json"))
+        let claude = ClaudeCodeAdapter().id
+        try bindings.bind("abc", targetID: claude, root: SavedAccountStore.defaultRoot)
+        // The fixture holds what the real file holds: the store by path.
+        XCTAssertEqual(bindings.binding("abc")?.configDirectory, SavedAccountStore.defaultRoot.path)
+        XCTAssertEqual(
+            AgentHandoff.carry(sourceSessionId: "abc", sourceBackend: claude, destinationSelection: claude,
+                               bindings: bindings, accounts: accounts),
+            .nativeFork(arguments: ["--resume", "abc", "--fork-session"]))
+        // A session nobody bound lives in the default store too.
+        XCTAssertEqual(
+            AgentHandoff.carry(sourceSessionId: "unbound", sourceBackend: claude, destinationSelection: claude,
+                               bindings: bindings, accounts: accounts),
+            .nativeFork(arguments: ["--resume", "unbound", "--fork-session"]))
+        XCTAssertEqual(
+            AgentHandoff.carry(sourceSessionId: "abc", sourceBackend: claude,
+                               destinationSelection: CodexAdapter().id, bindings: bindings, accounts: accounts),
+            .pastedLog)
+    }
+
     func testAPastedLogRidesTheFragmentWithTheCommandsThatReachTheRest() {
         let log = "[41] user 2026-11-14 10:00:00\nRename the folders.\n\n[end of log: entry 41 of 41]"
         let fragment = AgentHandoff.fragment(

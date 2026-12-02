@@ -1166,6 +1166,23 @@ case "reconcile":
         }
         print(fork.map(SessionLauncher.shellQuoted).joined(separator: " "))
 
+    case "handoff-carry":
+        // Which way Continue with would carry this session's conversation
+        // into that New Agent selection, from the bindings and accounts this
+        // Mac really holds. The rule passed its unit tests on 14 Nov and
+        // never forked once in the app: the fixture passed no directory
+        // where the real binding names the default store by path.
+        guard args.count > 3 else {
+            print("usage: tbase handoff-carry <sessionId> <sourceHarness> <destination>")
+            exit(2)
+        }
+        switch AgentHandoff.carry(sourceSessionId: args[1], sourceBackend: args[2], destinationSelection: args[3]) {
+        case .nativeFork(let arguments):
+            print("native_fork " + arguments.map(SessionLauncher.shellQuoted).joined(separator: " "))
+        case .pastedLog:
+            print("pasted_log")
+        }
+
     case "handoff-text":
         // The first message a pasted-log continuation receives, exactly as
         // the app composes it. `scripts/handoff-retrieval-check.py` feeds
