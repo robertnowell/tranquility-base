@@ -6,6 +6,14 @@
     <description>Updates for Tranquility Base.</description>
     <language>en</language>
     <item>
+      <title>Version 0.3.1518</title>
+      <sparkle:version>1518</sparkle:version>
+      <sparkle:shortVersionString>0.3.1518</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 02 Dec 2026 01:32:58 +0000</pubDate>
+      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1518-e04d89d74/TranquilityBase-0.3.1518.dmg" type="application/octet-stream" length="47330087" sparkle:edSignature="YXhsZZMkyq7IXhqi25JdBxMMxCL15dhBJSRacersTmmRAz/+65DeR2DkSoYOpeaqFgXw9a3o/Ce0jLb1tVPmDw==" />
+    </item>
+    <item>
       <title>Version 0.3.1517</title>
       <sparkle:version>1517</sparkle:version>
       <sparkle:shortVersionString>0.3.1517</sparkle:shortVersionString>
@@ -77,16 +85,8 @@
       <pubDate>Wed, 11 Nov 2026 02:38:15 +0000</pubDate>
       <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1503-db4dd6353/TranquilityBase-0.3.1503.dmg" type="application/octet-stream" length="46805662" sparkle:edSignature="RnzZZ+filWmCBjlzv/lsCvCEtsRkf8SmltwftaCEgDiXo8oCvYpkyMYp8b1LEjXIVERYmglVl/M1jQPhHy+VDw==" />
     </item>
-    <item>
-      <title>Version 0.3.1502</title>
-      <sparkle:version>1502</sparkle:version>
-      <sparkle:shortVersionString>0.3.1502</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <pubDate>Wed, 11 Nov 2026 02:19:29 +0000</pubDate>
-      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1502-200325a58/TranquilityBase-0.3.1502.dmg" type="application/octet-stream" length="46796835" sparkle:edSignature="46TZI6AinPwcWnG/gCHHJr0NnOpfDsuseUOLdrxOs3szs5lVvPqZbUT+b8+mkcpIeHU1xj0o0hM7ShEWikmhDg==" />
-    </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: XMqjgygVJSSdMCajeN0ZgTVFLKRoiOFdSbGD9fHZD9Jay0Rhg0kiyCheH4h56Sm5P4vxH4u60Ak1uLMBotTlAA==
+edSignature: cTuyn7/KJAdVF6Q8Ms1joeWx3sAkm6jVHaQfvsv82puz/u5W8R+38peE+Fr2KtTt3v3R9Hba1ol3ch004sbYBQ==
 length: 6457
 -->
