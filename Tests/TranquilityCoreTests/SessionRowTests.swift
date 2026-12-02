@@ -55,6 +55,24 @@ final class SessionRowTests: XCTestCase {
         XCTAssertFalse(Lamp.running.asksForYou)
     }
 
+    /// Green is filled only while a turn is unheard. A quiet agent is green
+    /// with no waiting turn (ruling 6), and its lamp is a ring from the start.
+    func testAGreenLampIsFilledOnlyWhileATurnIsUnheard() {
+        func row(_ lamp: Lamp, _ read: ReadState) -> SessionRow {
+            SessionRow(id: "a", name: "a", aux: "", lamp: lamp, read: read)
+        }
+        XCTAssertFalse(row(.ready, .unread).hollowLamp)
+        XCTAssertTrue(row(.ready, .opened).hollowLamp)
+        XCTAssertTrue(row(.ready, .none).hollowLamp, "a quiet agent asks nothing")
+        // Amber with no stored turn still asks: a stopped turn, a dialog.
+        XCTAssertFalse(row(.fault, .none).hollowLamp)
+        XCTAssertFalse(row(.fault, .unread).hollowLamp)
+        XCTAssertTrue(row(.fault, .opened).hollowLamp)
+        // Blue is news and carries no read state. Off is its own socket.
+        XCTAssertFalse(row(.working, .opened).hollowLamp)
+        XCTAssertFalse(row(.running, .none).hollowLamp)
+    }
+
     // MARK: - RowAction: what a tap does
 
     func testTapOnFaultGoesToAgent() {

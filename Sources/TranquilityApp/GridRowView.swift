@@ -102,7 +102,7 @@ final class GridRowView: NSControl, NSTextFieldDelegate {
         // have heard it, and a gone row is a grey socket, a different colour
         // entirely. It is also the oldest unread idiom there is — a solid dot
         // that hollows out once you have looked.
-        let hollow = item.read == .opened && item.lamp.asksForYou
+        let hollow = item.hollowLamp
         lampLayer = lamp.layer
         lamp.layer?.backgroundColor = hollow ? NSColor.clear.cgColor : item.lamp.fill.cgColor
         lamp.layer?.cornerRadius = Lamp.diameter / 2

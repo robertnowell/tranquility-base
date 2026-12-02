@@ -49,7 +49,7 @@ public enum ProjectLayout {
                 // Hollow when every member wearing this lamp has been heard:
                 // the same test GridRowView applies to each row.
                 let hollow = lamp.map { lamp in
-                    lamp.asksForYou && !lit.contains { $0.lamp == lamp && $0.read != .opened }
+                    lamp.asksForYou && !lit.contains { $0.lamp == lamp && !$0.hollowLamp }
                 } ?? false
                 lines.append(.header(group.folder, lamp: lamp, hollow: hollow,
                                      lit: lit.count, members: group.rows.count))

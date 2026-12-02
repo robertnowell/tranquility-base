@@ -895,7 +895,7 @@ final class SearchRowView: NSControl {
         // hollow once opened, in the state's own colour. One rule in both
         // lists, or "have I heard this" would mean something different
         // depending on which face you were looking at.
-        let hollow = item.row.read == .opened && item.row.lamp.asksForYou
+        let hollow = item.row.hollowLamp
         lamp.layer?.backgroundColor = hollow ? NSColor.clear.cgColor
                                              : item.row.lamp.fill.cgColor
         lamp.layer?.cornerRadius = Lamp.diameter / 2

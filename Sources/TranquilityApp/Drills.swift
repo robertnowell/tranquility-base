@@ -1922,6 +1922,9 @@ extension StatusHUD {
                                    lamp: .working, read: .opened, hasRecordedTurn: true),
             SessionRow(id: "idle", name: "idle, nothing waiting", aux: "i",
                                    lamp: .running, read: .none),
+            // A quiet agent: green since ruling 6, with no waiting turn.
+            SessionRow(id: "quiet", name: "quiet, lamp on", aux: "q",
+                                   lamp: .ready, read: .none, hasRecordedTurn: true),
         ]
         // Built directly rather than through `showIdle`, because this drill's
         // subject was never membership — it is the mapping from read state to
@@ -1989,7 +1992,11 @@ extension StatusHUD {
             // An idle row keeps its own lamp: hollowing it would claim it had
             // been read, which is a thing that never happened to it.
             ("idleLampIsUntouched", solid("idle")),
-            ("allRendered", built.count == 5),
+            // A quiet green row asks nothing, so it is a ring from the start
+            // (`SessionRow.hollowLamp`). Found on the first live run, 1 Dec
+            // 2026: it was filled, and hearing its card could not hollow it.
+            ("quietGreenLampIsHollow", hollow("quiet")),
+            ("allRendered", built.count == 6),
             // ...and they still reach a face between them: five rows is well
             // under the floor of 8, so as of 23 Aug the idle row draws
             // alongside the four lit ones — the grid fills spare floor slots
@@ -1997,7 +2004,7 @@ extension StatusHUD {
             ("theIdleRowIsOnTheGrid",
              Self.gridRows(items).contains { $0.id == "idle" }
                 && SessionRow.offRows(items).isEmpty),
-            ("everyRowLandsOnTheGridWithSpareRoom", Self.gridRows(items).count == 5),
+            ("everyRowLandsOnTheGridWithSpareRoom", Self.gridRows(items).count == 6),
         ])
         showIdle(rows: [])
     }

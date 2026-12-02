@@ -691,15 +691,41 @@ public enum SessionDiscovery {
     /// The same question asked of a transcript on disk, for callers that hold a
     /// path rather than a parsed head — the announcer, in particular.
     ///
-    /// Memoised without expiry, because a session's entrypoint is fixed the
-    /// moment it starts: it cannot become interactive later. One 64KB read per
-    /// session for the life of the process.
+    /// Memoised without expiry once the file has named its entrypoint,
+    /// because that is fixed the moment a session starts: it cannot become
+    /// interactive later. One 64KB read per session for the life of the
+    /// process.
+    ///
+    /// **An answer the file has not given yet is not kept.** Found on the
+    /// first live run of ruling 7, 1 Dec 2026: a `claude -p` run started by
+    /// an agent got a green row, and Go to Agent said its conversation file
+    /// was missing. The hook for its prompt arrived before Claude Code wrote
+    /// the first line that names the entrypoint. The read found none, the
+    /// fail-open "yours" was memoised for the life of the app, and every
+    /// later ask repeated it. Until that day a finished run had no process,
+    /// which hid the row by accident. Now only this answer keeps it out.
+    ///
+    /// So "no entrypoint yet" is remembered with the size of the file, and
+    /// asked again when the file has grown. A file that fills the widened
+    /// window without naming one never will, and that answer is kept.
     public static func isHeadless(transcriptPath: String?) -> Bool {
         guard let transcriptPath else { return false }
         if let known = origins.get(transcriptPath) { return known }
-        let verdict = isHeadless(classifiableHead(of: transcriptPath).flatMap { entrypoint(head: $0) })
-        origins.put(transcriptPath, verdict)
-        return verdict
+        let size = (try? FileManager.default.attributesOfItem(atPath: transcriptPath)[.size]
+            as? NSNumber)?.int64Value
+        if let size, origins.unnamed(transcriptPath) == size { return false }
+        let entry = classifiableHead(of: transcriptPath).flatMap { entrypoint(head: $0) }
+        if let entry {
+            let verdict = isHeadless(entry)
+            origins.put(transcriptPath, verdict)
+            return verdict
+        }
+        if let size, size >= Int64(headBytesEscalated) {
+            origins.put(transcriptPath, false)
+        } else if let size {
+            origins.noteUnnamed(transcriptPath, size: size)
+        }
+        return false
     }
 
     private final class OriginCache: @unchecked Sendable {
@@ -709,7 +735,15 @@ public enum SessionDiscovery {
             lock.lock(); defer { lock.unlock() }; return known[path]
         }
         func put(_ path: String, _ headless: Bool) {
-            lock.lock(); known[path] = headless; lock.unlock()
+            lock.lock(); known[path] = headless; pending[path] = nil; lock.unlock()
+        }
+        /// The size of a file that had named no entrypoint when last read.
+        private var pending: [String: Int64] = [:]
+        func unnamed(_ path: String) -> Int64? {
+            lock.lock(); defer { lock.unlock() }; return pending[path]
+        }
+        func noteUnnamed(_ path: String, size: Int64) {
+            lock.lock(); pending[path] = size; lock.unlock()
         }
     }
     private static let origins = OriginCache()

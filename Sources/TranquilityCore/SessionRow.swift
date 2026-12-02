@@ -625,6 +625,26 @@ public struct SessionRow: Equatable, Sendable {
     /// The id is the session's own prefix; a fixture or remote row may carry
     /// an id-shaped value under another key, so eight hex digits count too.
     /// A reason is words ("working", "needs you"), never eight hex digits.
+    /// Whether the lamp is drawn as a ring rather than a filled dot.
+    ///
+    /// The fill says "something here is unheard". Green is filled only while
+    /// a turn is unread. Since 30 Nov 2026 (ruling 6) a quiet agent wears
+    /// green too, with no waiting turn (`read == .none`), and it asks
+    /// nothing, so its lamp is a ring from the start. Found on the first
+    /// live run, 1 Dec 2026: the test was `read == .opened`, a quiet row
+    /// stayed filled after the user heard its card, and nothing could ever
+    /// hollow it.
+    ///
+    /// Amber keeps the earlier test. An amber row with no stored turn still
+    /// asks (a stopped turn, a blocked dialog), so only an opened one hollows.
+    public var hollowLamp: Bool {
+        switch lamp {
+        case .ready: return read != .unread
+        case .fault: return read == .opened
+        case .working, .running: return false
+        }
+    }
+
     public var auxIsId: Bool {
         aux == Self.shortId(id) || (aux.count == 8 && aux.allSatisfy(\.isHexDigit))
     }
