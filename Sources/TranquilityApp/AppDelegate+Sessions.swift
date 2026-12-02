@@ -9,6 +9,13 @@ import TranquilityCore
 /// alongside `sendReply`, `newSession`, `goToSession`, `revive` and the
 /// rest of session management with no MARK of their own.
 
+/// What Go to Agent says when nothing on disk can open the agent. The card
+/// and the drill that waits for it read the one sentence from here, so a
+/// change of wording cannot leave the drill waiting for the old one.
+enum GoToRefusal {
+    static let missingFile = "Couldn't open that agent. Its conversation file is missing."
+}
+
 extension AppDelegate {
     // MARK: - Deep links
 
@@ -1934,7 +1941,7 @@ extension AppDelegate {
                 report("not_live", nil)
                 await MainActor.run { [weak self] in
                     self?.hud.finishGoToSession(reviveIfGone
-                        ? "Couldn't open that agent. Its conversation file is missing."
+                        ? GoToRefusal.missingFile
                         : "Couldn't open that agent's terminal yet. "
                           + "Try again in a moment.", about: sessionId)
                 }

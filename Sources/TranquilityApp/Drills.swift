@@ -62,7 +62,7 @@ extension StatusHUD {
             // so this drill never launches anything.)
             let refused: Bool
             if case .said(let message)? = said {
-                refused = message.contains("can't find its history")
+                refused = message == GoToRefusal.missingFile
             } else {
                 refused = false
             }
