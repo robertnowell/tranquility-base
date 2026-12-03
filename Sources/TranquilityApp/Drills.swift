@@ -527,7 +527,9 @@ extension StatusHUD {
         let backInPlacardRow = searchBackButton?.isHidden == false
         let noSecondBack = backButton.isHidden
         let caretColour = searchList.caretColourForTesting
+        let hintFits = searchList.hintFitsForTesting
         // The title's ink starts right of the back chevron, by geometry.
+        panel?.contentView?.layoutSubtreeIfNeeded()
         let indent = (stateLabel.attributedStringValue.length > 0
             ? stateLabel.attributedStringValue.attribute(
                 .paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
@@ -572,6 +574,9 @@ extension StatusHUD {
             ("caretIsNotTheWorkingLamp", caretColour != StateLegend.Palette.working),
             ("caretComesFromThePalette", caretColour == StateLegend.Palette.ink),
             ("theTitleStillSaysAgents", stillSaysAgents),
+            // The empty field says that quotes match an exact phrase, beside
+            // the two order words. Cut off, it says nothing.
+            ("theHintIsDrawnWhole", hintFits),
             ("backSitsInThePlacardRow", backInPlacardRow),
             ("noSecondBackButton", noSecondBack),
             ("placardClearsChevron", placardClearsChevron),

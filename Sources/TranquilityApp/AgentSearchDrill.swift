@@ -81,6 +81,23 @@ enum AgentSearchDrill {
         window.contentView = holder
         defer { window.orderOut(nil) }
 
+        // The empty field at the panel's own width, where its hint is tightest.
+        let narrow = AgentSearchList(width: StatusHUD.gridWidth, height: 150)
+        let narrowHolder = NSView(frame: NSRect(x: 0, y: 0, width: StatusHUD.gridWidth + 28, height: 166))
+        narrowHolder.wantsLayer = true
+        narrowHolder.layer?.backgroundColor = NSColor(white: 0.09, alpha: 1).cgColor
+        narrowHolder.addSubview(narrow)
+        NSLayoutConstraint.activate([
+            narrow.leadingAnchor.constraint(equalTo: narrowHolder.leadingAnchor, constant: 14),
+            narrow.topAnchor.constraint(equalTo: narrowHolder.topAnchor, constant: 8),
+        ])
+        narrow.open(searchable: items)
+        narrowHolder.layoutSubtreeIfNeeded()
+        check("the empty field says that quotes match an exact phrase",
+              narrow.hintForTesting.contains("\"exact phrase\""))
+        check("the hint is drawn whole at the panel's width", narrow.hintFitsForTesting)
+        snapshot(narrowHolder, named: "hint")
+
         list.open(searchable: items)
         var opening = list.openingGeneration
         list.filterForTesting("loses focus")
