@@ -316,7 +316,8 @@ extension AppDelegate {
             AgentStartRecord.record(outcome, via: .microphone, sessionId: id)
             let ms = Int(Date().timeIntervalSince(began) * 1000)
             Permissions.log("start: the microphone opened for \(id.prefix(8)): "
-                + "\(outcome.word) after \(ms)ms")
+                + "\(outcome.word) after \(ms)ms"
+                + (outcome.reason.map { ", \($0)" } ?? ""))
         }
     }
 

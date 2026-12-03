@@ -16,6 +16,7 @@
 # Usage: scripts/test-start-live.sh [--quiet]
 #   --quiet runs the microphone door and the reply only. Those two put
 #   nothing on screen: no panel, no Terminal window.
+#   TB_START_DRILL_LOG=path keeps a copy of the run's app.log.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="/private/tmp/tb-start-drill-$$"
@@ -28,6 +29,10 @@ TMUX_BIN=$(command -v tmux || echo /usr/local/bin/tmux)
 OUT="$ROOT/out"
 
 cleanup() {
+  # The isolated app.log is the only record of why a door refused.
+  if [ -n "${TB_START_DRILL_LOG:-}" ]; then
+    cp "$VOICE_DISPATCH_SUPPORT_DIR/app.log" "$TB_START_DRILL_LOG" 2>/dev/null
+  fi
   TMUX_TMPDIR="$VOICE_DISPATCH_SUPPORT_DIR/tmux" "$TMUX_BIN" -L tb kill-server 2>/dev/null
   for sid in $(grep '^SESSION ' "$OUT" 2>/dev/null | awk '{print $2}'); do
     for t in "$HOME/.claude/projects/"*"/$sid.jsonl"; do

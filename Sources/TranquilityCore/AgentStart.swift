@@ -97,6 +97,27 @@ public enum AgentStart {
             case .refused: return "refused"
             }
         }
+
+        /// Why, for a log line. The word alone does not say which of five
+        /// refusals it was: on 3 Dec 2026 the microphone door logged
+        /// "refused after 1611ms" and nothing else could say why.
+        public var reason: String? {
+            switch self {
+            case .running, .started, .joined: return nil
+            case .waitingOnQuestion(let says, _, _): return says
+            case .heldBy(let holders, _):
+                return holders.first.map { "pid \($0.pid) is in its directory" }
+            case .unknown(let why): return why
+            case .refused(let refusal, let cwd):
+                switch refusal {
+                case .notOnDisk: return "no conversation file was found"
+                case .directoryGone: return "its directory is gone (\(cwd ?? "none recorded"))"
+                case .liveElsewhere: return "it runs where this app has no control"
+                case .exited: return "the process exited without resuming"
+                case .failed(let message, _, _): return message
+                }
+            }
+        }
     }
 
     /// How long any caller waits for a started process to register. One
