@@ -2482,6 +2482,19 @@ if CommandLine.arguments.contains("--selftest-saved-accounts-live") {
     exit(1)
 }
 
+// Opt-in clone acceptance: a real source, cloned through the menu's own
+// action, isolated before normal app services start.
+if CommandLine.arguments.contains("--selftest-clone-live") {
+    let probeApplication = NSApplication.shared
+    probeApplication.setActivationPolicy(.accessory)
+    Task { @MainActor in
+        let passed = await CloneLiveDrill.run()
+        exit(passed ? 0 : 1)
+    }
+    probeApplication.run()
+    exit(1)
+}
+
 // Account UI only: no delegate, microphone, rules repair or live-app ownership.
 if CommandLine.arguments.contains("--selftest-saved-accounts") {
     _ = NSApplication.shared
