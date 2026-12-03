@@ -2537,8 +2537,15 @@ extension AppDelegate {
                     adapter: any HarnessAdapter = ClaudeCodeAdapter(),
                     initialFragments: [String] = [], account: SavedAccount? = nil,
                     continuing: AgentHandoff.Continuation? = nil) {
-        let label = (dir as NSString).lastPathComponent
-        let line = LaunchGreeting.nextLine()
+        // A continuation's card says what it is (ruled 2 Dec 2026): its own
+        // name where a new agent has its directory, and its source in the
+        // line. The name is chosen now, since everything it depends on is
+        // already known, and it is the name the agent keeps.
+        let continuationName = continuing.map { nameForContinuation(of: $0.sourceName) }
+        let label = continuationName ?? (dir as NSString).lastPathComponent
+        let line = continuing.map { LaunchGreeting.continuationLine(sourceName: $0.sourceName) }
+            ?? LaunchGreeting.nextLine()
+        let spokenLine = continuing == nil ? line : LaunchGreeting.continuationSpoken
         Track.record("agent_launch_requested", ["via": greet ? "new_agent" : "invitation",
                                                 "harness": .token(adapter.id),
                                                 "directory_id": Track.hash(dir)])
@@ -2598,7 +2605,7 @@ extension AppDelegate {
             // brief that has not been written yet. Detached because the audio
             // is not the panel's business and the panel is already up.
             Task.detached(priority: .userInitiated) {
-                await speakGreeting(line, voice)
+                await speakGreeting(spokenLine, voice)
             }
         }
 
@@ -2924,7 +2931,8 @@ extension AppDelegate {
             if let continuing {
                 let carriesHandoff = !initialFragments.isEmpty
                 await MainActor.run { [weak self] in
-                    self?.noteLaunchedContinuation(sessionId, continuing, carriesHandoff: carriesHandoff)
+                    self?.noteLaunchedContinuation(sessionId, continuing, carriesHandoff: carriesHandoff,
+                                                   shownAs: continuationName)
                 }
             }
             guard greet else { return }

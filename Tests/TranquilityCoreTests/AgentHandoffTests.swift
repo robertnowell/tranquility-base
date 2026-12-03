@@ -192,4 +192,16 @@ final class AgentHandoffTests: XCTestCase {
         XCTAssertEqual(tail, AgentHandoff.recentLog(logPath: log.path, tokens: 500, command: command))
         XCTAssertNil(AgentHandoff.recentLog(logPath: dir.appendingPathComponent("no.jsonl").path, command: command))
     }
+
+    /// The card a continuation opens on names its source, and the spoken
+    /// line stays one fixed sentence so the greeting cache can hold it.
+    func testAContinuationsCardNamesItsSourceAndSpeaksOneFixedSentence() {
+        let a = LaunchGreeting.continuationLine(sourceName: "nicogum")
+        let b = LaunchGreeting.continuationLine(sourceName: "YouVape email flows")
+        XCTAssertTrue(a.contains("\u{201C}nicogum\u{201D}"))
+        XCTAssertTrue(b.contains("\u{201C}YouVape email flows\u{201D}"))
+        XCTAssertNotEqual(a, b)
+        XCTAssertFalse(LaunchGreeting.lines.contains(LaunchGreeting.continuationSpoken))
+        XCTAssertFalse(LaunchGreeting.continuationSpoken.contains("nicogum"))
+    }
 }

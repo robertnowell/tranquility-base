@@ -196,6 +196,14 @@ extension StatusHUD {
         case "greeting":
             _ = showGreeting(line: "What would you like to work on?", label: "Projects")
 
+        // The card a continuation opens on: the clone's own name, and the
+        // agent it continues.
+        case "greeting-continuation":
+            _ = showGreeting(
+                line: LaunchGreeting.continuationLine(sourceName: "Mirai button colour"),
+                label: AgentNamer.fallback(sourceName: "Mirai button colour",
+                                           taken: ["Mirai button colour"]))
+
         case "preparing":
             _ = showPreparing()
 
