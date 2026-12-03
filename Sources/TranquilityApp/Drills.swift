@@ -609,6 +609,7 @@ extension StatusHUD {
         let backInPlacardRow = pastBackButton?.isHidden == false
         let noSecondBack = backButton.isHidden
         let caretColour = pastList.caretColourForTesting
+        let hintFits = pastList.hintFitsForTesting
         // A sample bigger than any screen can draw, so the split is real.
         let sample = (0..<40).map {
             SessionRow(id: "s\($0)", name: "s\($0)", aux: "s\($0)",
@@ -652,6 +653,9 @@ extension StatusHUD {
             // blinking, on a panel where blue means an agent has work in hand.
             ("caretIsNotTheWorkingLamp", caretColour != StateLegend.Palette.working),
             ("caretComesFromThePalette", caretColour == StateLegend.Palette.ink),
+            // The empty field says that quotes match an exact phrase, beside
+            // the two order words. Cut off, it says nothing.
+            ("theHintIsDrawnWhole", hintFits),
             ("itIsTheFaceThatScrolls", scrolls),
             // A stack view in a scroll view lays out from the BOTTOM unless it
             // is flipped, so the list opened on its oldest session — which

@@ -668,6 +668,14 @@ final class PastAgentsList: NSView {
     var caretColourForTesting: NSColor? {
         (filterField.input.currentEditor() as? NSTextView)?.insertionPointColor
     }
+
+    /// For the drills: the empty field's hint, and whether it is drawn whole
+    /// at the width this list really has.
+    var hintForTesting: String { filterField.input.placeholderAttributedString?.string ?? "" }
+    var hintFitsForTesting: Bool {
+        layoutSubtreeIfNeeded()
+        return filterField.hintFits
+    }
 }
 
 /// The filter, as a ROW rather than a box.
@@ -686,6 +694,20 @@ private final class FilterRowView: NSView, NSTextFieldDelegate {
     var onOrder: ((SessionKeywordIndex.Order) -> Void)?
     private var orderButtons: [SessionKeywordIndex.Order: ConsoleButton] = [:]
     private var order: SessionKeywordIndex.Order = .recent
+
+    /// What the empty field says. Words in double quotes match as one exact
+    /// phrase, and nothing else on the panel says so: the field is the only
+    /// place a person looks before typing.
+    static let hint = "Filter · \"exact phrase\""
+
+    /// Whether the hint is drawn whole. It shares its row with the two order
+    /// words, so a longer hint or a third word cuts it off, and a cut hint
+    /// fails no other check.
+    var hintFits: Bool {
+        guard let hint = input.placeholderAttributedString, let cell = input.cell else { return false }
+        // The cell draws its text two points in from each side of its rect.
+        return ceil(hint.size().width) + 4 <= cell.drawingRect(forBounds: input.bounds).width
+    }
 
     func setOrder(_ picked: SessionKeywordIndex.Order) {
         order = picked
@@ -724,7 +746,7 @@ private final class FilterRowView: NSView, NSTextFieldDelegate {
         input.font = ChromeType.mono(ofSize: 12, weight: .regular)
         input.textColor = StateLegend.Palette.ink
         input.placeholderAttributedString = NSAttributedString(
-            string: "Filter",
+            string: Self.hint,
             attributes: [.font: ChromeType.mono(ofSize: 12, weight: .regular),
                          .foregroundColor: StateLegend.Palette.faint])
         input.delegate = self
