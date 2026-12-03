@@ -2572,6 +2572,19 @@ if CommandLine.arguments.contains("--selftest-clone-live") {
     exit(1)
 }
 
+// Opt-in start acceptance: each door that starts an agent's process, on a
+// real agent made for it, isolated before normal app services start.
+if CommandLine.arguments.contains("--selftest-start-live") {
+    let probeApplication = NSApplication.shared
+    probeApplication.setActivationPolicy(.accessory)
+    Task { @MainActor in
+        let passed = await StartLiveDrill.run()
+        exit(passed ? 0 : 1)
+    }
+    probeApplication.run()
+    exit(1)
+}
+
 // Account UI only: no delegate, microphone, rules repair or live-app ownership.
 if CommandLine.arguments.contains("--selftest-saved-accounts") {
     _ = NSApplication.shared
