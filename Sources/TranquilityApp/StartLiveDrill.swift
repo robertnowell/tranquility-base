@@ -44,6 +44,11 @@ enum StartLiveDrill {
         }
         let delegate = AppDelegate()
         delegate.speakLaunchGreeting = { _, _ in }
+        // The lines a failed run is read from. The app sets these at launch,
+        // and this drill has no launch.
+        Coordinator.trace = { Permissions.log("routing: \($0)") }
+        SessionLauncher.trace = { Permissions.log("launcher: \($0)") }
+        TmuxTransport.trace = { Permissions.log($0) }
         // Every tmux session this drill's private server ever held, so the
         // question "did a window open on one of them" covers each start.
         var paneNames: Set<String> = []
@@ -146,8 +151,9 @@ enum StartLiveDrill {
             guard case .readyToSend(let utterance, _, _, _) = reply else {
                 throw Failure(message: "The message was not prepared: \(reply)")
             }
-            guard case .dispatched = try await coordinator.confirmAndSend(utteranceId: utterance) else {
-                throw Failure(message: "The message was not confirmed in the conversation file")
+            let outcome = try await coordinator.confirmAndSend(utteranceId: utterance)
+            guard case .dispatched = outcome else {
+                throw Failure(message: "The message was not confirmed in the conversation file: \(outcome)")
             }
         }
 
