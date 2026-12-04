@@ -270,6 +270,30 @@ extension AppDelegate {
         Track.record("turn_heard", ["agent_id": Track.hash(sessionId), "via": "dismiss"])
     }
 
+    /// The reply's door to the one start function. The coordinator calls it
+    /// when the agent a reply is for has no process.
+    ///
+    /// A function and not a closure written where the coordinator is made,
+    /// so the live drill sends a reply through the same door the app does
+    /// (3 Dec 2026: a drill with its own coordinator had no door at all, and
+    /// the reply was refused).
+    ///
+    /// Blocks for the length of the start; the coordinator calls it off the
+    /// main actor.
+    nonisolated func startForReply(_ id: String) -> AgentStart.ForReply {
+        // The moment a start begins, the panel says so: the same chip the
+        // tap shows. Without it the words leave and nothing changes until
+        // the agent is up.
+        let outcome = AgentStart.ensureRunningJoining(sessionId: id, unasked: true) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hud.showReceipt(.sending(self.describe(session: id).label))
+            }
+        }
+        AgentStartRecord.record(outcome, via: .reply, sessionId: id)
+        return outcome.forReply
+    }
+
     /// Who the next reply would go to, resolved BEFORE the microphone opens.
     ///
     /// Every mic-opening path runs through this, for two reasons. First, the panel

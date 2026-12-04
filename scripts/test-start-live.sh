@@ -14,8 +14,8 @@
 # costs model calls; run by hand.
 #
 # Usage: scripts/test-start-live.sh [--quiet]
-#   --quiet runs the microphone door and the reply only. Those two put
-#   nothing on screen: no panel, no Terminal window.
+#   --quiet runs the microphone door only. It puts nothing on screen: no
+#   panel, no Terminal window.
 #   TB_START_DRILL_LOG=path keeps a copy of the run's app.log.
 set -uo pipefail
 cd "$(dirname "$0")/.."

@@ -162,7 +162,13 @@ enum StartLiveDrill {
         do {
             let store = try QueueStore()
             delegate.store = store
-            let coordinator = Coordinator(store: store, attachments: .persistent())
+            // The reply's start door is the app's own function, as the app
+            // gives it to its coordinator.
+            let coordinator = Coordinator(
+                store: store, attachments: .persistent(),
+                startGone: { [weak delegate] id in
+                    delegate?.startForReply(id) ?? .notGone("the drill is closing")
+                })
             delegate.coordinator = coordinator
 
             // A real agent with one finished turn, so there is a
@@ -198,6 +204,14 @@ enum StartLiveDrill {
             try require(try await windowsOnOurPanes() == 0,
                         "the start at the microphone opened no terminal window")
 
+            // Act 1 puts nothing on screen. The other acts show the panel,
+            // and act 4 brings one Terminal window to the front, so a run can
+            // stop here when nobody was told to expect that.
+            if env["TB_START_DRILL_QUIET"] != nil {
+                print("Start live app: PASS (act 1 only)")
+                return true
+            }
+
             // 2. A reply to an agent with no process.
             try await endProcess(id)
             let replyBegan = Date()
@@ -210,14 +224,6 @@ enum StartLiveDrill {
                         "the reply is in the conversation file one time")
             try await wait(for: "the reply's start to end") { !ResumeGuard.isInFlight(id) }
             try require(try await windowsOnOurPanes() == 0, "the start by a reply opened no terminal window")
-
-            // Acts 1 and 2 put nothing on screen. Acts 3 and 4 show the panel
-            // and bring one Terminal window to the front, so a run can stop
-            // here when nobody was told to expect that.
-            if env["TB_START_DRILL_QUIET"] != nil {
-                print("Start live app: PASS (acts 1 and 2 only)")
-                return true
-            }
 
             // 3. Two taps on a stopped turn, with no process.
             try await endProcess(id)

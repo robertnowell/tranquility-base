@@ -711,18 +711,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // reply is the 14 Sep defect: 201 of 223 green rows had no
                 // process and no reply could land. The lamp is only true
                 // while this runs, so it has no switch.
-                startGone: { id in
-                    // The moment a start begins, the panel says so: the same
-                    // chip the tap shows. Without it the words leave and
-                    // nothing changes until the agent is up.
-                    let outcome = AgentStart.ensureRunningJoining(sessionId: id, unasked: true) {
-                        Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            self.hud.showReceipt(.sending(self.describe(session: id).label))
-                        }
-                    }
-                    AgentStartRecord.record(outcome, via: .reply, sessionId: id)
-                    return outcome.forReply
+                startGone: { [weak self] id in
+                    self?.startForReply(id) ?? .notGone("the app is closing")
                 },
                 // Which turns wait is the lamp's question, not the process's
                 // (ruling 7). Read on every call: two small files the grid
