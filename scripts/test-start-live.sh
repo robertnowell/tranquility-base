@@ -21,7 +21,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="/private/tmp/tb-start-drill-$$"
 export VOICE_DISPATCH_SUPPORT_DIR="$ROOT/support"
-export TB_START_DRILL_PROJECT="$ROOT/project"
+# The project stands outside /private/tmp: discovery leaves out an agent whose
+# directory the system reaps, and the start function would not find it.
+PROJECT_ROOT="$HOME/Library/Caches/TranquilityBase/tb-start-drill-$$"
+export TB_START_DRILL_PROJECT="$PROJECT_ROOT/start-drill-agent"
 unset CLAUDE_CONFIG_DIR
 [ "${1:-}" = "--quiet" ] && export TB_START_DRILL_QUIET=1
 mkdir -p "$VOICE_DISPATCH_SUPPORT_DIR" "$TB_START_DRILL_PROJECT"
@@ -42,7 +45,7 @@ cleanup() {
       if [ -z "$(find "$d" -name '*.jsonl' -print -quit 2>/dev/null)" ]; then rm -rf "$d"; fi
     done
   done
-  rm -rf "$ROOT"
+  rm -rf "$ROOT" "$PROJECT_ROOT"
 }
 trap cleanup EXIT
 

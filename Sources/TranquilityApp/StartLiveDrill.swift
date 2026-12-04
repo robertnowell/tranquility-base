@@ -30,9 +30,14 @@ enum StartLiveDrill {
         guard env["VOICE_DISPATCH_SUPPORT_DIR"] != nil,
               // Foundation resolves /private/tmp to /tmp, so both spellings.
               ["/private/tmp/tb-start-drill-", "/tmp/tb-start-drill-"].contains(where: support.path.hasPrefix),
+              // The project is NOT under a temporary root. Discovery leaves out
+              // an agent whose directory the system reaps ("a drill, not an
+              // agent"), and the start function then finds no conversation
+              // file: the first three runs of this drill ended there.
               let directory = env["TB_START_DRILL_PROJECT"],
-              URL(fileURLWithPath: directory).resolvingSymlinksInPath().path
-                .hasPrefix(support.deletingLastPathComponent().path + "/"),
+              URL(fileURLWithPath: directory).resolvingSymlinksInPath().path.hasPrefix(
+                FileManager.default.homeDirectoryForCurrentUser.path
+                    + "/Library/Caches/TranquilityBase/tb-start-drill-"),
               env["CLAUDE_CONFIG_DIR"] == nil else {
             print("FAIL an isolated support directory and project are required; run scripts/test-start-live.sh")
             return false
