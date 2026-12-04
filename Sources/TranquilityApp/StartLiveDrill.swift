@@ -109,9 +109,13 @@ enum StartLiveDrill {
                 tell application "Terminal"
                   set found to 0
                   repeat with w in windows
-                    if (count of tabs of w) > 0 then
-                      if \(tests) then set found to found + 1
-                    end if
+                    -- A window that is closing answers with an error. It
+                    -- shows nothing, so it is not counted.
+                    try
+                      if (count of tabs of w) > 0 then
+                        if \(tests) then set found to found + 1
+                      end if
+                    end try
                   end repeat
                   return found as text
                 end tell
@@ -279,9 +283,14 @@ enum StartLiveDrill {
                     end tell
                     """, timeout: 10)
             }
-            let left = try await windowsOnOurPanes()
-            print(left == 0 ? "PASS the drill closed the window it opened"
-                            : "NOTE \(left) Terminal window of this drill is still open; close it by hand")
+            // The four acts are proven by now. This is the drill tidying up
+            // after itself, so a count that fails is a note, not a failure.
+            if let left = try? await windowsOnOurPanes() {
+                print(left == 0 ? "PASS the drill closed the window it opened"
+                                : "NOTE \(left) Terminal window of this drill is still open; close it by hand")
+            } else {
+                print("NOTE Terminal did not answer the last count; look for a window of this drill")
+            }
             print("Start live app: PASS")
             return true
         } catch {
