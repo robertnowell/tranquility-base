@@ -122,9 +122,14 @@ enum StartLiveDrill {
             }
             return count
         }
+        /// The agent's conversation file, found by its name. Not through
+        /// discovery: the first full run counted 0 for a reply the
+        /// coordinator had confirmed in the file one second before.
         func transcript(of id: String) -> String? {
-            SessionDiscovery.discover(ttl: 0).sessions.first { $0.sessionId == id }?.transcriptPath
-                ?? SessionDiscovery.archived(sessionId: id)?.transcriptPath
+            let projects = TranscriptArchive.projectsDirectory
+            let folders = (try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? []
+            return folders.map { projects.appendingPathComponent($0).appendingPathComponent(id + ".jsonl").path }
+                .first { FileManager.default.fileExists(atPath: $0) }
         }
         /// How many times a person's message with exactly this text is in
         /// the agent's conversation file.
@@ -220,8 +225,9 @@ enum StartLiveDrill {
             print(String(format: "PASS a reply started the process and arrived in %.1f s",
                          Date().timeIntervalSince(replyBegan)))
             try require(await hasProcess(id), "the agent has a process after the reply")
-            try require(timesSaid("ACCEPTANCE ONLY: Reply exactly TB_START_TWO. Do not use tools.", in: id) == 1,
-                        "the reply is in the conversation file one time")
+            let replies = timesSaid("ACCEPTANCE ONLY: Reply exactly TB_START_TWO. Do not use tools.", in: id)
+            try require(replies == 1, "the reply is in the conversation file one time (counted \(replies) in "
+                        + "\(transcript(of: id) ?? "no file"))")
             try await wait(for: "the reply's start to end") { !ResumeGuard.isInFlight(id) }
             try require(try await windowsOnOurPanes() == 0, "the start by a reply opened no terminal window")
 
@@ -237,8 +243,9 @@ enum StartLiveDrill {
             // The second word, if one was sent, lands within seconds of the
             // first: both waited for the same start.
             try await Task.sleep(nanoseconds: 12_000_000_000)
-            try require(timesSaid("continue", in: id) == before + 1,
-                        "two taps on a stopped turn sent the word continue one time")
+            let continues = timesSaid("continue", in: id) - before
+            try require(continues == 1,
+                        "two taps on a stopped turn sent the word continue one time (counted \(continues))")
             try await wait(for: "the tap's start to end") { !ResumeGuard.isInFlight(id) }
             try require(try await windowsOnOurPanes() == 0, "the start by a tap opened no terminal window")
 
