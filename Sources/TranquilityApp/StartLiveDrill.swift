@@ -133,6 +133,11 @@ enum StartLiveDrill {
         }
         /// How many times a person's message with exactly this text is in
         /// the agent's conversation file.
+        ///
+        /// A reply can carry what the person heard before it, as
+        /// "[assistant]: … [user]: the words". The words are then the end
+        /// of the message, so that form counts too.
+        var lastSaid = ""
         func timesSaid(_ text: String, in id: String) -> Int {
             guard let path = transcript(of: id),
                   let data = FileManager.default.contents(atPath: path) else { return 0 }
@@ -147,7 +152,9 @@ enum StartLiveDrill {
                 } else if let parts = message["content"] as? [[String: Any]] {
                     said = parts.compactMap { $0["text"] as? String }.joined()
                 } else { continue }
-                if said.trimmingCharacters(in: .whitespacesAndNewlines) == text { count += 1 }
+                let words = said.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !words.isEmpty { lastSaid = words }
+                if words == text || words.hasSuffix("[user]: " + text) { count += 1 }
             }
             return count
         }
@@ -226,8 +233,8 @@ enum StartLiveDrill {
                          Date().timeIntervalSince(replyBegan)))
             try require(await hasProcess(id), "the agent has a process after the reply")
             let replies = timesSaid("ACCEPTANCE ONLY: Reply exactly TB_START_TWO. Do not use tools.", in: id)
-            try require(replies == 1, "the reply is in the conversation file one time (counted \(replies) in "
-                        + "\(transcript(of: id) ?? "no file"))")
+            try require(replies == 1, "the reply is in the conversation file one time (counted \(replies); "
+                        + "the last message there is: \(lastSaid.prefix(240)))")
             try await wait(for: "the reply's start to end") { !ResumeGuard.isInFlight(id) }
             try require(try await windowsOnOurPanes() == 0, "the start by a reply opened no terminal window")
 
