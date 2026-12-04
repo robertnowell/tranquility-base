@@ -168,7 +168,7 @@ final class PanelStateTests: XCTestCase {
         let all: [PanelState] = [
             .hidden, .idle(waiting: 0), .preparing, .speaking(eventId: anEvent), .arming,
             .listening(eventId: anEvent), .transcribing(startedAt: Date()),
-            .pendingSend(utteranceId: "u1"), .result, .receipt, .settings, .pastAgents,
+            .pendingSend(utteranceId: "u1"), .result, .receipt, .settings, .searching,
         ]
         for state in all {
             XCTAssertEqual(state.dismissKeepsTheTurn, state.ownsStage,

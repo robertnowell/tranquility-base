@@ -178,9 +178,11 @@ public enum SessionActivity: Equatable, Sendable {
     private final class TailMemo: @unchecked Sendable {
         private let lock = NSLock()
         private var entries: [String: (size: Int, modified: Date, lines: [String])] = [:]
-        /// Rows, not the archive: the grid shows tens. Past this the memo
-        /// starts over rather than growing with every session ever shown.
-        static let limit = 256
+        /// Rows, not the archive. The grid showed tens until 30 Nov 2026;
+        /// it now reads every agent whose lamp is on and the last 30 days of
+        /// the ones whose lamp is off, which is hundreds over a year. Past
+        /// this the memo starts over rather than growing without end.
+        static let limit = 1024
 
         func tail(of path: String, size: Int?, modified: Date?) -> [String]? {
             guard let size, let modified else { return SessionActivity.tail(of: path) }

@@ -182,4 +182,57 @@ final class LampSwitchTests: XCTestCase {
         LampSwitch.rekey(from: "parent", to: "child", at: url, onAt: onUrl)
         XCTAssertEqual(LampSwitch.loadOn(from: onUrl), ["child"])
     }
+
+    // MARK: - The first day (ruling 7, 30 Nov 2026)
+
+    private var sinceUrl: URL {
+        url.deletingPathExtension().appendingPathExtension("since.json")
+    }
+
+    private func row(_ id: String, spoke: Date?, switchedOff: Bool = false,
+                     door: SessionRow.Door = .terminal) -> SessionRow {
+        SessionRow(id: id, name: id, aux: id, lamp: .ready, switchedOff: switchedOff,
+                   door: door, lastActivity: spoke)
+    }
+
+    func testNoFirstDayIsRecordedUntilOneIs() {
+        XCTAssertNil(LampSwitch.since(from: sinceUrl))
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        LampSwitch.recordSince(now, at: sinceUrl)
+        XCTAssertEqual(LampSwitch.since(from: sinceUrl), now)
+        try? FileManager.default.removeItem(at: sinceUrl)
+    }
+
+    /// What the old rule held open stays on: a process, an agent that runs
+    /// somewhere else, or a word inside the old 7 days.
+    func testTheFirstDayKeepsWhatTheGridHeldOpen() {
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        let day: TimeInterval = 24 * 60 * 60
+        let rows = [
+            row("live-and-old", spoke: now.addingTimeInterval(-40 * day)),
+            row("recent", spoke: now.addingTimeInterval(-6 * day)),
+            row("old", spoke: now.addingTimeInterval(-8 * day)),
+            row("undated", spoke: nil),
+            row("filed", spoke: now, switchedOff: true),
+            row("remote", spoke: now.addingTimeInterval(-40 * day),
+                door: .page(URL(string: "https://example.com/task")!)),
+        ]
+        XCTAssertEqual(LampSwitch.firstDay(rows: rows, live: ["live-and-old"], now: now),
+                       ["live-and-old", "recent", "remote"])
+    }
+
+    /// The on file becomes exactly the first day's lamps. The ids the user
+    /// picked up months ago leave it, and the file as it was is kept once.
+    func testBeginningTheFirstDayReplacesTheOnFileAndKeepsTheOldOne() throws {
+        LampSwitch.save(["picked-up-in-august", "still-lit"], to: onUrl)
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        LampSwitch.beginFirstDay(on: ["still-lit", "new"], now: now,
+                                 onAt: onUrl, sinceAt: sinceUrl)
+        XCTAssertEqual(LampSwitch.loadOn(from: onUrl), ["still-lit", "new"])
+        XCTAssertEqual(LampSwitch.since(from: sinceUrl), now)
+        let kept = onUrl.deletingPathExtension().appendingPathExtension("before-first-day.json")
+        XCTAssertEqual(LampSwitch.load(from: kept), ["picked-up-in-august", "still-lit"])
+        try? FileManager.default.removeItem(at: kept)
+        try? FileManager.default.removeItem(at: sinceUrl)
+    }
 }

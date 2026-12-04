@@ -70,7 +70,7 @@ extension StatusHUD {
         // No rule between rows (30 Sep): a rule is drawn only where the group
         // changes. Painted as [TB] t1 [Mirai] m1 m2 l1 l2, so the only rules
         // among these lines are t1|[Mirai] and m2|l1.
-        let stack = waitingRows.arrangedSubviews
+        let stack = gridDoc.arrangedSubviews
         func position(_ index: Int) -> Int? {
             stack.firstIndex { $0 === gridLines[index].view }
         }
@@ -229,16 +229,19 @@ extension StatusHUD {
         let crowd = SessionRow.quietRowsLast(
             (0..<overflow).map { row("loose\($0)", .ready, 1_000 + TimeInterval($0)) }
             + [row("m1", .ready, 1), row("t1", .working, 2)])
-        let kept = Set(Self.gridRows(crowd, book: store.current).map(\.id))
-        let foldersArePins = kept.contains("m1") && kept.contains("t1")
-            && Array(Self.pastAgents(crowd, book: store.current)).allSatisfy { $0.id.hasPrefix("loose") }
+        // Folders come first in the list, so with more lamps on than the
+        // window shows, the loose rows are the ones below the fold. They
+        // were pins for the grid's slots until 30 Nov 2026 (ruling 6).
+        let order = Self.gridRows(crowd, book: store.current).map(\.id)
+        let foldersArePins = order.count == crowd.count
+            && Set(order.prefix(2)) == ["m1", "t1"]
 
-        // Past Agents stays flat and wears the chip.
-        let chipped = PastRowView(item: .init(row: row("p1", .unlit, 1), revivable: true,
-                                              haystack: "p1 Mirai", folder: "Mirai"),
+        // An answer to a search stays flat and wears the folder's chip.
+        let chipped = SearchRowView(item: .init(row: row("p1", .running, 1),
+                                                haystack: "p1 Mirai", folder: "Mirai"),
+                                    target: self, action: #selector(backTapped))
+        let plain = SearchRowView(item: .init(row: row("p2", .running, 1), haystack: "p2"),
                                   target: self, action: #selector(backTapped))
-        let plain = PastRowView(item: .init(row: row("p2", .unlit, 1), revivable: true, haystack: "p2"),
-                                target: self, action: #selector(backTapped))
         let pastWearsTheChip = chipped.chipForTesting == "MIRAI" && plain.chipForTesting == nil
 
         let checks: [(String, Bool)] = [

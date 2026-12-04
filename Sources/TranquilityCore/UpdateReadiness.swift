@@ -87,7 +87,7 @@ public enum UpdateReadiness {
         // A face the person is reading: a failure, a dictation receipt, the
         // settings pane, the graveyard. Nothing durable is lost by relaunching
         // under them, but the panel would vanish mid-read with no explanation.
-        case .result, .receipt, .settings, .pastAgents:
+        case .result, .receipt, .settings, .searching:
             if userAsked { break }
             return .panelEngaged
         }

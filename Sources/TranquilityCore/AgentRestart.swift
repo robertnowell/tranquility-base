@@ -60,34 +60,33 @@ public enum AgentRestart {
         return startedAt > lastWord
     }
 
-    /// What a resumed session's row says next to its lamp, and what the hover
-    /// says in full — or nil when this has nothing to add to the lamp the
-    /// state already earned.
+    /// What the row of a stopped turn says next to its lamp, and what the
+    /// hover says in full, or nil when the file shows no open turn.
+    ///
+    /// Ruled 16 Nov 2026 (ruling 4): a turn that a restart of the Mac stopped
+    /// wears amber, the row states the fact, and no summary is written from
+    /// half a turn. The words do not name the restart, because the same row
+    /// stands for every way a process can end in the middle of a turn, and
+    /// because they must read the same before the app starts a new process
+    /// and after it (ruling 7).
     ///
     /// One place, because a lamp and its caption derived separately is the bug
-    /// of 18 Aug (`d40f56bc`: right lamp, wrong sentence). Two sentences
-    /// rather than one, because the two restarts are not the same news: work
-    /// that was interrupted mid-flight is worth more of a nudge than a
-    /// conversation somebody reopened, and a row that says "restarted" for
-    /// both would make the reader open each one to find out which.
+    /// of 18 Aug (`d40f56bc`: right lamp, wrong sentence).
     ///
-    /// `blocked` gets nil deliberately: it is already amber, already on the
-    /// grid, and the error it names tells the reader more than the restart
-    /// does. `working`/`stalled` after a restart is the interrupted case;
-    /// `idle` and an unreadable verdict are the reopened one.
-    public static func reason(for activity: SessionActivity?)
+    /// `blocked` gets nil deliberately: it is already amber and the error it
+    /// names tells the reader more. `idle` and an unreadable file get nil
+    /// since 30 Nov 2026: a finished turn is green, with or without a
+    /// process. They said "restarted, waiting on you" from 19 Aug until then.
+    public static func stopped(for activity: SessionActivity?)
         -> (short: String, full: String)? {
         switch activity {
-        case .blocked: return nil
         case .working, .stalled:
-            return ("restarted mid-turn",
-                    "This session was restarted while a turn was still open. The work "
-                    + "stopped with the process that was killed, and nothing will move "
-                    + "until you send it something.")
-        case .idle, nil:
-            return ("restarted, waiting on you",
-                    "This session has been restarted and has heard nothing since. It is "
-                    + "standing by for its next instruction.")
+            return ("stopped mid-turn",
+                    "This turn stopped before it finished, because the process that "
+                    + "ran it ended. Nothing moves until you send it something. "
+                    + "Reply with continue, or tap the row, to resume it.")
+        case .blocked, .idle, nil:
+            return nil
         }
     }
 

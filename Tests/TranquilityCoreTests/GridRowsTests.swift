@@ -37,11 +37,12 @@ final class GridRowsTests: XCTestCase {
 
     private func found(_ id: String, liveness: SessionDiscovery.Liveness = .gone,
                        harness: String = ClaudeCodeAdapter().id,
-                       title: String? = "a closed one") -> SessionDiscovery.Session {
+                       title: String? = "a closed one",
+                       activity: SessionActivity? = nil) -> SessionDiscovery.Session {
         SessionDiscovery.Session(
             sessionId: id, cwd: "/Users/x/Projects/thing", transcriptPath: "/t.jsonl",
             title: title, lastActivityAt: Date(timeIntervalSince1970: 1_757_000_000),
-            answered: true, activity: nil, liveness: liveness, revivable: true,
+            answered: true, activity: activity, liveness: liveness, revivable: true,
             harness: harness)
     }
 
@@ -59,7 +60,8 @@ final class GridRowsTests: XCTestCase {
         callsigns: [String: String] = [:],
         recordedTurns: Set<String> = [],
         remote: GridAssembler.RowInputs.RemoteAgents = .init(),
-        livenessKnown: Bool = true
+        livenessKnown: Bool = true,
+        lampSince: Date? = nil
     ) -> GridAssembler.RowInputs {
         GridAssembler.RowInputs(
             waiting: waiting, known: known, discovered: discovered, liveById: live,
@@ -67,22 +69,26 @@ final class GridRowsTests: XCTestCase {
             evidence: evidence, isHeadless: isHeadless, family: family,
             supersedesWaiting: supersedes, isInFlight: isInFlight,
             closedCallsigns: callsigns, recordedTurns: recordedTurns,
-            remote: remote, livenessKnown: livenessKnown)
+            remote: remote, livenessKnown: livenessKnown, lampSince: lampSince)
     }
 
     // MARK: - An empty machine is empty, not unknown
 
-    /// The reboot case, 10 Sep and 16 Sep: every process is gone, the witness
-    /// answered [] honestly, and the band used to read "known" off a
-    /// non-empty map — so twenty dead sessions with owed turns drew green and
-    /// no row anywhere offered to bring one back.
-    func testAnAnsweredEmptyProbeGreysAWaitingRowAndOffersRevive() {
+    /// The reboot case: every process is gone and the witness answered []
+    /// honestly. The owed turn keeps its green lamp (ruling 7, 30 Nov 2026).
+    ///
+    /// This asserted the opposite from 16 Sep: the row went grey and offered
+    /// a revive, because a green row with no process could not take a reply.
+    /// It can now. The reply starts the process through the one start
+    /// function, so the lamp tells the truth without the process.
+    func testAnAnsweredEmptyProbeKeepsTheLampOfAnOwedTurn() {
         let w = WaitingSession(sessionId: "dead-1", latestId: 1, createdAtMs: 0, hookEvent: .stop)
         let rows = GridAssembler.rows(inputs(waiting: [w], live: [:], livenessKnown: true)).rows
         let row = rows.first { $0.id == "dead-1" }
-        XCTAssertEqual(row?.lamp, .unlit)
-        XCTAssertEqual(row?.revivable, true)
-        XCTAssertEqual(row.map { SessionRow.lampAction(for: $0, on: .grid) }, .revive)
+        XCTAssertEqual(row?.lamp, .ready)
+        XCTAssertEqual(row?.switchedOff, false)
+        XCTAssertNil(row?.fault, "an owed turn with no process is not a fault")
+        XCTAssertEqual(row.map { SessionRow.lampAction(for: $0) }, .turnOff)
     }
 
     /// The other answer: the registry could not be read at all. Nobody is
@@ -93,7 +99,7 @@ final class GridRowsTests: XCTestCase {
         let rows = GridAssembler.rows(inputs(waiting: [w], live: [:], livenessKnown: false)).rows
         let row = rows.first { $0.id == "held-1" }
         XCTAssertEqual(row?.lamp, .ready)
-        XCTAssertEqual(row?.revivable, false)
+        XCTAssertEqual(row?.switchedOff, false)
     }
 
     // MARK: - The liveness probe, and the crash it caused twice
@@ -289,16 +295,32 @@ final class GridRowsTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0.id == A }.count, 1)
     }
 
-    // MARK: - Band 4: the dead, from disk
+    // MARK: - Band 4: the transcripts no other band drew
 
-    /// Everything above band 4 is enumerated from PROCESSES, which is why a
-    /// machine restart used to empty the panel. Disk outlives the process, and
-    /// enumerates only the population the process list cannot.
-    func testTheClosedBandIsUnlitAndSurvivesAMachineWithNoLiveSessions() {
+    /// A machine with no process at all still draws its agents, with their
+    /// lamps: the transcript outlives the process, and so does the row.
+    func testATranscriptWithNoProcessKeepsItsLamp() {
         let rows = GridAssembler.rows(inputs(discovered: [found(A)])).rows
         XCTAssertEqual(rows.map(\.id), [A])
-        XCTAssertEqual(rows.first?.lamp, .unlit)
-        XCTAssertTrue(rows.first?.revivable == true)
+        XCTAssertEqual(rows.first?.lamp, .ready, "a finished turn is green")
+        XCTAssertFalse(rows.first?.switchedOff == true)
+    }
+
+    /// Ruling 4: a transcript that ends in the middle of a turn, with no
+    /// process, is a stopped turn. Amber, in its own words, and reported.
+    func testATranscriptThatEndsMidTurnIsAStoppedTurn() {
+        let rows = GridAssembler.rows(inputs(discovered: [found(A, activity: .working)])).rows
+        XCTAssertEqual(rows.first?.lamp, .fault)
+        XCTAssertEqual(rows.first?.aux, "stopped mid-turn")
+        XCTAssertEqual(rows.first?.fault?.kind, .agentRestarted)
+    }
+
+    /// Codex has no liveness registry, so nobody can say its process is not
+    /// there, and the file's own word stands.
+    func testACodexTranscriptMidTurnIsNotCalledStopped() {
+        let rows = GridAssembler.rows(inputs(
+            discovered: [found(A, harness: CodexAdapter().id, activity: .working)])).rows
+        XCTAssertEqual(rows.first?.lamp, .working)
     }
 
     /// Disk enumerates only the dead. A live session reaching this band would
@@ -355,70 +377,289 @@ final class GridRowsTests: XCTestCase {
                        "a waiting session is not filed")
     }
 
-    /// Filing a dead session would say the user switched off something that has
-    /// no lamp to switch.
-    func testADeadRowIsNotFiledBecauseItHasNoLampToSwitch() {
+    /// A row with no process is filed like any other. It was exempt until 30
+    /// Nov 2026, when no process meant no lamp to switch.
+    func testARowWithNoProcessIsFiledLikeAnyOther() {
         let rows = GridAssembler.rows(inputs(
             discovered: [found(A)], switchedOff: [A])).rows
-        XCTAssertEqual(rows.first?.lamp, .unlit)
+        XCTAssertTrue(rows.first?.switchedOff == true)
+    }
+
+    /// A quiet agent is green now, and green must not un-file it. Only a turn
+    /// that asks for the user does (`LampSwitch.isOff`).
+    func testAQuietGreenRowStaysFiled() {
+        let verdict = GridAssembler.rows(inputs(
+            known: [waiting(A)], live: [A: live(A, status: "idle")], switchedOff: [A]))
+        XCTAssertTrue(verdict.rows.first?.switchedOff == true)
+        XCTAssertEqual(verdict.clearSwitches, [])
+    }
+
+    // MARK: - The first day: which lamps are on with no age rule (ruling 7)
+
+    private let spoke = Date(timeIntervalSince1970: 1_757_000_000)
+
+    /// An agent in neither switch file is off when it last spoke before the
+    /// first day. Without this every transcript on disk would turn green on
+    /// the day age stopped turning lamps off.
+    func testAnAgentThatLastSpokeBeforeTheFirstDayStartsOff() {
+        let rows = GridAssembler.rows(inputs(
+            discovered: [found(A)], lampSince: spoke.addingTimeInterval(60))).rows
+        XCTAssertTrue(rows.first?.switchedOff == true)
+    }
+
+    func testAnAgentThatSpokeSinceTheFirstDayIsOn() {
+        let rows = GridAssembler.rows(inputs(
+            discovered: [found(A)], lampSince: spoke.addingTimeInterval(-60))).rows
         XCTAssertFalse(rows.first?.switchedOff == true)
+        XCTAssertEqual(rows.first?.lamp, .ready)
+    }
+
+    /// The user's own switch outranks the date, in both directions.
+    func testTheSwitchOutranksTheFirstDay() {
+        let on = GridAssembler.rows(inputs(
+            discovered: [found(A)], switchedOn: [A],
+            lampSince: spoke.addingTimeInterval(60))).rows
+        XCTAssertFalse(on.first?.switchedOff == true)
+        let off = GridAssembler.rows(inputs(
+            discovered: [found(A)], switchedOff: [A],
+            lampSince: spoke.addingTimeInterval(-60))).rows
+        XCTAssertTrue(off.first?.switchedOff == true)
+    }
+
+    /// An owed turn from before the first day starts off like any other old
+    /// agent. On 14 Sep 201 rows held one with no process, and the first day
+    /// must not turn them all green.
+    func testAnOwedTurnFromBeforeTheFirstDayStartsOff() {
+        let verdict = GridAssembler.rows(inputs(
+            waiting: [waiting(A)], lampSince: Date()))
+        XCTAssertTrue(verdict.rows.first?.switchedOff == true)
+        XCTAssertEqual(verdict.clearSwitches, [], "nothing was filed, so nothing is cleared")
+    }
+
+    /// A turn that arrives after the first day turns the lamp on by itself.
+    func testAnOwedTurnSinceTheFirstDayIsOn() {
+        var owed = waiting(A)
+        owed.createdAtMs = 1_757_000_000_000
+        let verdict = GridAssembler.rows(inputs(
+            waiting: [owed], lampSince: Date(timeIntervalSince1970: 1_756_000_000)))
+        XCTAssertFalse(verdict.rows.first?.switchedOff == true)
+        XCTAssertEqual(verdict.rows.first?.lamp, .ready)
+    }
+
+    /// No first day recorded: only the switch files turn a lamp off.
+    func testWithNoFirstDayOnlyTheSwitchTurnsALampOff() {
+        let rows = GridAssembler.rows(inputs(discovered: [found(A)])).rows
+        XCTAssertFalse(rows.first?.switchedOff == true)
+    }
+
+    // MARK: - Band 2 without a process (ruling 7)
+
+    private let claudePath = "/Users/x/.claude/projects/thing/t.jsonl"
+
+    private func finished(at date: Date = Date(timeIntervalSince1970: 1_757_000_000))
+        -> SessionActivity.Evidence {
+        SessionActivity.Evidence(activity: .idle, observedAt: date, modifiedAt: date)
+    }
+
+    /// The whole of "a restart changes nothing", for one row: the same agent
+    /// with a process and without one is the same row, field for field.
+    func testAnAgentIsTheSameRowWithAProcessAndWithout() {
+        let stored = waiting(A, path: claudePath)
+        let with = GridAssembler.rows(inputs(
+            known: [stored], live: [A: live(A, status: "idle")], switchedOn: [A],
+            evidence: { _, _ in self.finished() })).rows
+        let without = GridAssembler.rows(inputs(
+            known: [stored], live: [:], switchedOn: [A],
+            evidence: { _, _ in self.finished() })).rows
+        XCTAssertEqual(with.count, 1)
+        XCTAssertEqual(without, with)
+        XCTAssertEqual(without.first?.lamp, .ready)
+    }
+
+    /// The store knows hundreds of agents. Without a process, only the ones
+    /// whose lamp is on are drawn from it.
+    func testAStoredAgentWithNoProcessAndNoLampIsNotDrawnFromTheStore() {
+        let rows = GridAssembler.rows(inputs(
+            known: [waiting(A, path: claudePath)],
+            evidence: { _, _ in self.finished() })).rows
+        XCTAssertTrue(rows.isEmpty)
+    }
+
+    func testAStoredAgentThatSpokeSinceTheFirstDayIsDrawnWithNoProcess() {
+        var stored = waiting(A, path: claudePath)
+        stored.createdAtMs = 1_757_000_000_000
+        let rows = GridAssembler.rows(inputs(
+            known: [stored], evidence: { _, _ in self.finished() },
+            lampSince: Date(timeIntervalSince1970: 1_756_000_000))).rows
+        XCTAssertEqual(rows.map(\.id), [A])
+        XCTAssertFalse(rows.first?.switchedOff == true)
+    }
+
+    /// No process and no readable transcript is not an agent.
+    func testAStoredAgentWithNeitherProcessNorTranscriptIsNotDrawn() {
+        let rows = GridAssembler.rows(inputs(
+            known: [waiting(A, path: claudePath)], switchedOn: [A])).rows
+        XCTAssertTrue(rows.isEmpty)
+    }
+
+    /// Ruling 4, from the store: the turn was open and the process is gone.
+    func testAStoredAgentThatStoppedMidTurnIsAmber() {
+        let open = SessionActivity.Evidence(activity: .working, observedAt: nil, modifiedAt: nil)
+        let rows = GridAssembler.rows(inputs(
+            known: [waiting(A, path: claudePath)], switchedOn: [A],
+            evidence: { _, _ in open })).rows
+        XCTAssertEqual(rows.first?.lamp, .fault)
+        XCTAssertEqual(rows.first?.aux, "stopped mid-turn")
+        XCTAssertEqual(rows.first?.fault?.kind, .agentRestarted)
+    }
+
+    /// And the registry that could not be read stops no turn.
+    func testAnUnreadableRegistryDoesNotCallAStoredTurnStopped() {
+        let open = SessionActivity.Evidence(activity: .working, observedAt: nil, modifiedAt: nil)
+        let rows = GridAssembler.rows(inputs(
+            known: [waiting(A, path: claudePath)], switchedOn: [A],
+            evidence: { _, _ in open }, livenessKnown: false)).rows
+        XCTAssertEqual(rows.first?.lamp, .working)
     }
 
     // MARK: - Ordering, after every band
 
-    /// A session that is merely alive drops below the ones doing something,
-    /// without disturbing the recency order the bands spent the whole function
-    /// establishing.
-    func testQuietRowsSinkBelowTheOnesAskingForYou() {
-        // A is given a live entry deliberately: since 14 Sep an unanswered turn
-        // does not keep a DEAD process lit, so a waiting session with no live
-        // entry now sorts with the dead and this fixture would be testing that
-        // instead of the ordering it is named for.
+    /// A row the user filed drops below every lit one, with a process or
+    /// without, and the lit ones keep their recency order.
+    func testAFiledRowSinksBelowTheLitOnes() {
         let verdict = GridAssembler.rows(inputs(
             waiting: [waiting(A)], known: [waiting(B)],
             discovered: [found(C)], live: [A: live(A), B: live(B)], switchedOff: [B]))
-        XCTAssertEqual(verdict.rows.map { $0.id }, [A, B, C],
-                       "waiting, then the filed one, then the dead")
+        XCTAssertEqual(verdict.rows.map { $0.id }, [C, A, B],
+                       "the lit ones newest first, then the filed one")
     }
 
-    // MARK: - An unanswered turn does not keep a dead process lit (14 Sep)
+    // MARK: - An unanswered turn keeps its lamp when the process ends
 
-    /// Measured on the real panel before the fix: 201 of 223 green rows had no
-    /// live process, and five of the twelve rows actually drawn were sessions
-    /// that had ended days earlier. Band 1 read `liveById` three times and
-    /// never asked whether the session was in it.
-    func testAWaitingSessionWhoseProcessIsGoneLosesItsLamp() {
+    /// RE-RULED 30 Nov 2026 (ruling 7). On 14 Sep, 201 of 223 green rows had
+    /// no live process and could not take a reply, so this band greyed them.
+    /// The reply starts the process now, so the row is green and tells the
+    /// truth.
+    func testAWaitingSessionWhoseProcessIsGoneKeepsItsLamp() {
         let verdict = GridAssembler.rows(inputs(
             waiting: [waiting(A)], live: [B: live(B)]))
         let row = verdict.rows.first { $0.id == A }
-        XCTAssertEqual(row?.lamp, .unlit,
-                       "green means your turn, and there is nothing there to take one")
-        XCTAssertTrue(row?.revivable == true,
-                      "the answer is already owed; revive-and-answer is the tap")
+        XCTAssertEqual(row?.lamp, .ready)
+        XCTAssertEqual(row?.switchedOff, false)
     }
 
-    /// The same session, still running, keeps the green lamp it always had.
-    func testAWaitingSessionThatIsStillAliveKeepsItsGreenLamp() {
-        let verdict = GridAssembler.rows(inputs(waiting: [waiting(A)], live: [A: live(A)]))
+    /// But it is never blue with no process: blue says the agent works now.
+    /// The turn after the owed one was open, so it is a stopped turn, amber,
+    /// in the same words as every other band (ruling 4).
+    func testAWaitingSessionWithNoProcessIsNeverBlue() {
+        let open = SessionActivity.Evidence(activity: .working, observedAt: nil, modifiedAt: nil)
+        let verdict = GridAssembler.rows(inputs(
+            waiting: [waiting(A, path: claudePath)], live: [:], evidence: { _, _ in open }))
+        XCTAssertEqual(verdict.rows.first?.lamp, .fault)
+        XCTAssertEqual(verdict.rows.first?.aux, "stopped mid-turn")
+        XCTAssertEqual(verdict.rows.first?.fault?.kind, .agentRestarted)
+    }
+
+    /// With its process, the same row is blue.
+    func testAWaitingSessionWhoseNextTurnIsOpenIsBlueWithAProcess() {
+        let open = SessionActivity.Evidence(activity: .working, observedAt: nil, modifiedAt: nil)
+        let verdict = GridAssembler.rows(inputs(
+            waiting: [waiting(A, path: claudePath)], live: [A: live(A)],
+            evidence: { _, _ in open }))
+        XCTAssertEqual(verdict.rows.first?.lamp, .working)
+        XCTAssertNil(verdict.rows.first?.fault)
+    }
+
+    /// The harness of an owed turn does not leave with the process. It was
+    /// read off the process alone, so 13 of 21 real rows changed on 30 Nov.
+    func testAnOwedTurnKeepsItsHarnessWithNoProcess() {
+        let with = GridAssembler.rows(inputs(
+            waiting: [waiting(A, path: claudePath)], live: [A: live(A)])).rows
+        let without = GridAssembler.rows(inputs(
+            waiting: [waiting(A, path: claudePath)], live: [:])).rows
+        XCTAssertEqual(without.first?.harness, ClaudeCodeAdapter().id)
+        XCTAssertEqual(without, with)
+    }
+
+    // MARK: - A turn that was over, in a shape the file cannot express
+
+    /// The process says idle and the file says a turn is open: the row is
+    /// green, and the band asks for the moment to be written down.
+    func testAnIdleProcessOverAnOpenFileIsRecorded() {
+        let open = SessionActivity.Evidence(
+            activity: .working, observedAt: Date(timeIntervalSince1970: 1_000), modifiedAt: nil)
+        let verdict = GridAssembler.rows(inputs(
+            known: [waiting(A, path: claudePath)], live: [A: live(A, status: "idle")],
+            evidence: { _, _ in open }))
         XCTAssertEqual(verdict.rows.first?.lamp, .ready)
-        XCTAssertFalse(verdict.rows.first?.revivable == true)
+        XCTAssertEqual(verdict.sawIdle, [A])
     }
 
-    /// **The fail-safe, corrected 16 Sep.** "The probe could not answer" and
-    /// "nothing is running" used to be the same value, so the band could only
-    /// grey the panel on a non-empty map, and a machine with no sessions at
-    /// all (every reboot) drew everything green. They are different inputs
-    /// now: a witness that did not speak greys nothing; one that said "nobody"
-    /// greys everybody.
-    func testAFailedProbeGreysNothingAndAnEmptyOneGreysEverything() {
+    /// Written once: a moment later than the file's last word is enough.
+    func testAMomentAlreadyRecordedIsNotRecordedAgain() {
+        let open = SessionActivity.Evidence(
+            activity: .working, observedAt: Date(timeIntervalSince1970: 1_000), modifiedAt: nil)
+        var given = inputs(
+            known: [waiting(A, path: claudePath)], live: [A: live(A, status: "idle")],
+            evidence: { _, _ in open })
+        given.seenIdle = [A: Date(timeIntervalSince1970: 2_000)]
+        XCTAssertEqual(GridAssembler.rows(given).sawIdle, [])
+    }
+
+    /// With the process gone, the recorded moment keeps the row green. It is
+    /// the same row as before, field for field.
+    func testATurnSeenOverStaysGreenWithNoProcess() {
+        let open = SessionActivity.Evidence(
+            activity: .working, observedAt: Date(timeIntervalSince1970: 1_000), modifiedAt: nil)
+        let with = GridAssembler.rows(inputs(
+            known: [waiting(A, path: claudePath)], live: [A: live(A, status: "idle")],
+            switchedOn: [A], evidence: { _, _ in open })).rows
+        var gone = inputs(known: [waiting(A, path: claudePath)], live: [:],
+                          switchedOn: [A], evidence: { _, _ in open })
+        gone.seenIdle = [A: Date(timeIntervalSince1970: 2_000)]
+        let without = GridAssembler.rows(gone).rows
+        XCTAssertEqual(without.first?.lamp, .ready)
+        XCTAssertEqual(without, with)
+    }
+
+    /// A file that moved on after the recorded moment is a new turn, and the
+    /// old moment says nothing about it.
+    func testAMomentOlderThanTheFilesLastWordDoesNotCount() {
+        let open = SessionActivity.Evidence(
+            activity: .working, observedAt: Date(timeIntervalSince1970: 3_000), modifiedAt: nil)
+        var gone = inputs(known: [waiting(A, path: claudePath)], live: [:],
+                          switchedOn: [A], evidence: { _, _ in open })
+        gone.seenIdle = [A: Date(timeIntervalSince1970: 2_000)]
+        XCTAssertEqual(GridAssembler.rows(gone).rows.first?.lamp, .fault)
+    }
+
+    // MARK: - A live session the store never saw is the row disk will draw
+
+    /// Band 3 draws it while the process lives and band 4 after. The same
+    /// transcript must be the same row in both.
+    func testALiveSessionWithNoStoredTurnIsTheSameRowAfterItsProcessEnds() {
+        let done = SessionActivity.Evidence(
+            activity: .idle, observedAt: Date(timeIntervalSince1970: 1_757_000_000),
+            modifiedAt: nil)
+        let with = GridAssembler.rows(inputs(
+            discovered: [found(A, liveness: .live)], live: [A: live(A, status: "idle")],
+            evidence: { _, _ in done })).rows
+        let without = GridAssembler.rows(inputs(
+            discovered: [found(A, liveness: .gone)], live: [:],
+            evidence: { _, _ in done })).rows
+        XCTAssertEqual(with.count, 1)
+        XCTAssertEqual(without, with)
+    }
+
+    /// Neither a registry that could not answer nor one that answered
+    /// "nobody" greys a row. The second did from 16 Sep until ruling 7.
+    func testNeitherAFailedProbeNorAnEmptyOneGreysARow() {
         let failed = GridAssembler.rows(inputs(waiting: [waiting(A), waiting(B)], live: [:],
                                                livenessKnown: false))
-        XCTAssertEqual(failed.rows.map(\.lamp), [.ready, .ready],
-                       "a failed probe must not read as a dead machine")
+        XCTAssertEqual(failed.rows.map(\.lamp), [.ready, .ready])
         let empty = GridAssembler.rows(inputs(waiting: [waiting(A), waiting(B)], live: [:],
                                               livenessKnown: true))
-        XCTAssertEqual(empty.rows.map(\.lamp), [.unlit, .unlit],
-                       "an empty machine must not read as a live one")
+        XCTAssertEqual(empty.rows.map(\.lamp), [.ready, .ready])
     }
 
     // MARK: - Hearing a row does not move it (14 Sep, reversing #428)
@@ -494,7 +735,8 @@ extension GridRowsTests {
         XCTAssertEqual(row?.name, "the real one", "with the provider's own title, not a short id")
         XCTAssertEqual(row?.door, .page(URL(string: "https://crobot.example/task/ui-task")!),
                        "and its door is the page, never a terminal onto a pane we do not own")
-        XCTAssertNotEqual(row?.lamp, .unlit, "a finished cloud turn is green, not a dead husk")
+        XCTAssertEqual(row?.lamp, .ready, "a finished cloud turn is green, not a husk")
+        XCTAssertEqual(row?.switchedOff, false)
     }
 
     /// The guard is narrow: a purely local session that a provider does NOT

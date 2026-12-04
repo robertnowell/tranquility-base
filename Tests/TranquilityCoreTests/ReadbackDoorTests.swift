@@ -26,7 +26,7 @@ final class ReadbackDoorTests: XCTestCase {
         .listening(eventId: nil), .listening(eventId: "e"),
         .transcribing(startedAt: Date(timeIntervalSince1970: 0)),
         .pendingSend(utteranceId: ""), .pendingSend(utteranceId: "u"),
-        .result, .receipt, .settings, .pastAgents,
+        .result, .receipt, .settings, .searching,
     ]
 
     // MARK: - The ruling

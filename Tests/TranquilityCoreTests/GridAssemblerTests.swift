@@ -43,7 +43,7 @@ final class GridAssemblerTests: XCTestCase {
         let evidence = SessionActivity.Evidence(activity: .working, observedAt: nil, modifiedAt: nil)
         let result = GridAssembler.lampAndReason(for: evidence, sessionId: "s",
                                                   live: live(status: "idle"), isInFlight: false)
-        XCTAssertEqual(result.lamp, .running)
+        XCTAssertEqual(result.lamp, .ready)
     }
 
     func testWorkingFileWithBusyProcessReadsAsWorking() {
@@ -68,7 +68,7 @@ final class GridAssemblerTests: XCTestCase {
             activity: .stalled(reason: "silent"), observedAt: nil, modifiedAt: nil)
         let result = GridAssembler.lampAndReason(for: evidence, sessionId: "s",
                                                   live: live(status: "idle"), isInFlight: false)
-        XCTAssertEqual(result.lamp, .running)
+        XCTAssertEqual(result.lamp, .ready)
     }
 
     // MARK: - amber (the failure spine's one question)
@@ -76,13 +76,13 @@ final class GridAssemblerTests: XCTestCase {
     private let dropped = "API Error: Connection lost mid-response. The response above may be incomplete."
 
     private func amber(activity: SessionActivity?, observedAt: Date? = nil,
-                       live: LiveSession?, pickedUp: Bool = false)
+                       live: LiveSession?)
         -> (verdict: Verdict, fault: SessionRow.Fault?) {
         let evidence = activity.map {
             SessionActivity.Evidence(activity: $0, observedAt: observedAt, modifiedAt: nil)
         }
         let verdict = GridAssembler.verdict(for: evidence, sessionId: "s", live: live,
-                                            pickedUp: pickedUp, isInFlight: false)
+                                            isInFlight: false)
         return (verdict, GridAssembler.amber(verdict: verdict))
     }
 
@@ -109,18 +109,32 @@ final class GridAssemblerTests: XCTestCase {
     func testARestartReportsUnderItsOwnKind() {
         var resumed = live(status: "idle")
         resumed.startedAt = 1_000_000_000_000
-        let got = amber(activity: .idle, observedAt: Date(timeIntervalSince1970: 999_999_000),
+        // A turn that was open when the process ended. A turn that had
+        // finished is green and reports nothing (ruling 7, 30 Nov 2026).
+        let got = amber(activity: .working, observedAt: Date(timeIntervalSince1970: 999_999_000),
                         live: resumed)
         XCTAssertEqual(got.verdict.witness, .restart)
         XCTAssertEqual(got.fault?.kind, .agentRestarted)
     }
 
-    func testStandingByIsTheOneAmberThatDoesNotReport() {
-        // The person switched the row on a second ago; nothing is wrong.
-        let got = amber(activity: .idle, live: live(status: "idle"), pickedUp: true)
-        XCTAssertEqual(got.verdict.witness, .user)
-        XCTAssertEqual(got.verdict.lamp, .fault)
+    func testAFinishedTurnUnderANewProcessIsNotAFault() {
+        var resumed = live(status: "idle")
+        resumed.startedAt = 1_000_000_000_000
+        let got = amber(activity: .idle, observedAt: Date(timeIntervalSince1970: 999_999_000),
+                        live: resumed)
+        XCTAssertEqual(got.verdict.lamp, .ready)
         XCTAssertNil(got.fault)
+    }
+
+    func testAStoppedTurnWithNoProcessReportsUnderTheSameKind() {
+        let evidence = SessionActivity.Evidence(activity: .working, observedAt: nil,
+                                                modifiedAt: nil)
+        let verdict = GridAssembler.verdict(for: evidence, sessionId: "s", live: nil,
+                                            isInFlight: false,
+                                            harness: ClaudeCodeAdapter().id,
+                                            livenessKnown: true)
+        XCTAssertEqual(verdict.lamp, .fault)
+        XCTAssertEqual(GridAssembler.amber(verdict: verdict)?.kind, .agentRestarted)
     }
 
     func testAGreenOrBlueRowIsNotAFault() {
@@ -154,7 +168,7 @@ final class GridAssemblerTests: XCTestCase {
         let evidence = SessionActivity.Evidence(activity: .idle, observedAt: nil, modifiedAt: nil)
         let quiet = GridAssembler.lampAndReason(for: evidence, sessionId: "s",
                                                 live: live(status: "idle"), isInFlight: false)
-        XCTAssertEqual(quiet.lamp, .running, "sanity: quiet without a delivery in flight")
+        XCTAssertEqual(quiet.lamp, .ready, "sanity: quiet without a delivery in flight")
         let inFlight = GridAssembler.lampAndReason(for: evidence, sessionId: "s",
                                                     live: live(status: "idle"), isInFlight: true)
         XCTAssertEqual(inFlight.lamp, .working)
@@ -180,20 +194,6 @@ final class GridAssemblerTests: XCTestCase {
         XCTAssertEqual(lamp(SessionActivity.idle, "busy"), Lamp.working)
         // A real error outranks it outright — the overlay must not hide amber.
         XCTAssertEqual(lamp(SessionActivity.blocked(reason: "usage limit"), "idle"), Lamp.fault)
-    }
-
-    func testPickedUpOnlyAppliesToARowThatWasGoingToBeQuiet() {
-        let evidence = SessionActivity.Evidence(activity: .idle, observedAt: nil, modifiedAt: nil)
-        let pickedUp = GridAssembler.lampAndReason(for: evidence, sessionId: "s",
-                                                    live: live(status: "idle"), pickedUp: true, isInFlight: false)
-        XCTAssertEqual(pickedUp.lamp, .fault)
-        XCTAssertEqual(pickedUp.reason, "standing by")
-
-        // A row with something of its own to say is never overridden by pickedUp.
-        let working = SessionActivity.Evidence(activity: .working, observedAt: nil, modifiedAt: nil)
-        let stillWorking = GridAssembler.lampAndReason(for: working, sessionId: "s",
-                                                        live: live(status: "busy"), pickedUp: true, isInFlight: false)
-        XCTAssertEqual(stillWorking.lamp, .working)
     }
 
     // MARK: - tabTitle / tabDisplayName

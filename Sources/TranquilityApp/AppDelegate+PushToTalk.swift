@@ -527,7 +527,11 @@ extension AppDelegate {
             // have no id yet. One ladder answers that, in Core, and it cannot
             // fall through to the previous agent because it has no fall-through
             // left: every input returns a case.
-            beginCapture(to: replyDestinationNow())
+            let destination = replyDestinationNow()
+            beginCapture(to: destination)
+            // The process starts while you speak (the fifth door of the one
+            // start function). See `startWhileYouSpeak`.
+            startWhileYouSpeak(destination)
             // Anything already in flight belongs to a reply you have just replaced.
             replyGeneration += 1
             // Holding ⌥ during the send window means "no, let me say that again".

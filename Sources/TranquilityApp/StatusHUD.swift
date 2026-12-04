@@ -210,7 +210,15 @@ final class StatusHUD: NSObject {
     /// wrap, and on 14 Sep the tab ran off the bottom of a shared screen.
     var setupScroll: NSScrollView!
     var setupScrollHeight: NSLayoutConstraint!
-    var pastList: PastAgentsList!
+    /// The search field and its results. Shown over the grid while the user
+    /// searches, and never a screen of its own (ruling 6, 30 Nov 2026).
+    var searchList: AgentSearchList!
+    /// The one list: every agent, lamps on first, and it scrolls.
+    var gridScroll: NSScrollView!
+    var gridDoc: NSStackView!
+    var gridScrollHeight: NSLayoutConstraint!
+    /// True while a finger moves the list. A repaint waits for it to lift.
+    var gridScrolling = false
     var settingsTabs: SettingsTabBar!
     var harnessPicker: HarnessPickerRow!
     /// The agents you can pick, as tiles. Replaces the two-word picker above
@@ -235,12 +243,14 @@ final class StatusHUD: NSObject {
     /// control's two faces. See `PanelHoverView`.
     var panelHover: PanelHoverView!
     var backButton: ConsoleButton!
-    var pastBackButton: ConsoleButton!
+    var searchBackButton: ConsoleButton!
     var waitingRows: NSStackView!
     var onPickWaiting: ((String) -> Void)?
     /// Wired by the app onto `SessionLauncher.resume`. Only ever called for a
     /// row that proved its session is gone and its directory still exists.
-    var onRevive: ((_ id: String, _ name: String) -> Void)?
+    /// A tap on a row whose turn a restart stopped (ruling 4): start the
+    /// process and continue the turn.
+    var onContinueTurn: ((_ id: String, _ name: String) -> Void)?
     /// The list's half of the switch: put this session back on the grid,
     /// wearing whatever state it is actually in.
     var onRestoreLamp: ((String) -> Void)?
@@ -1305,7 +1315,7 @@ final class StatusHUD: NSObject {
         guard text.length > 0 else { return }
         var lead: CGFloat = 0
         if collapseButton?.isHidden == false { lead = 24 }
-        if pastBackButton?.isHidden == false { lead = 30 }
+        if searchBackButton?.isHidden == false { lead = 30 }
         var tail: CGFloat = gearButton?.isHidden == false ? 30 : 0
         if muteButton?.isHidden == false { tail += 28 }
         let existing = text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
@@ -1420,8 +1430,8 @@ final class StatusHUD: NSObject {
         guard transition(to: .settings, because: "settings opened") else { return }
         Track.record("settings_opened", ["tab": "agents"])
         currentTarget = nil
-        face = Face(title: "Agents", body: "How every agent starts, new ones here, "
-                    + "revived ones in their own directory.")
+        face = Face(title: "Agents", body: "How every agent starts: new ones here, "
+                    + "existing ones in their own directory.")
         face.settingsTab = .agents
         render()
     }
@@ -2047,6 +2057,8 @@ final class StatusHUD: NSObject {
     /// happened to do it: every time that obligation lived at a call site instead,
     /// some call site forgot, and the forgetting was silent.
     private func leaving(for next: PanelState) {
+        // A search does not outlive its field.
+        if case .searching = state { searchList?.cancelSearch() }
         launchQuestionDoor = nil
         releasePendingSend(for: next)
         // An armed card that changes face is no longer the card you clicked.
@@ -2243,6 +2255,9 @@ final class StatusHUD: NSObject {
         // card's doors.
         awaitingGreetingBinding = false
         clearReceipt()
+        // The list comes back at its first row: a panel left scrolled down
+        // would hide the lamps that are on.
+        scrollGridToTop()
         // Hidden still allows ambient surfacing, which is the property that broke
         // when this left a non-idle flag behind: after one Dismiss the app went
         // silent for the rest of the session.
@@ -2512,7 +2527,7 @@ final class StatusHUD: NSObject {
         case .pendingSend: return nil
         case .result: return .needsYou
         case .receipt: return .delivered
-        case .settings, .pastAgents: return .settings
+        case .settings, .searching: return .settings
         }
     }
 
@@ -2658,8 +2673,8 @@ final class StatusHUD: NSObject {
         // no face can take it away by omission.
         managerOrb.isHidden = !managerOn
         setupChecklist?.isHidden = true; setupScroll?.isHidden = true
-        pastList?.isHidden = true
-        pastBackButton?.isHidden = true
+        searchList?.isHidden = true
+        searchBackButton?.isHidden = true
         settingsTabs?.isHidden = true
         harnessPicker?.isHidden = true
         agentGrid?.isHidden = true
@@ -2676,7 +2691,7 @@ final class StatusHUD: NSObject {
         // holds: the baseline leaves it alone while armed, and `leaving`
         // ends it the moment the face changes.
         switch state {
-        case .pastAgents, .settings: break
+        case .searching, .settings: break
         default: if !pasteArmed { releaseKeyboard() }
         }
         gearButton.isHidden = false; backButton.isHidden = true
@@ -2721,48 +2736,7 @@ final class StatusHUD: NSObject {
             if inkCursor == 0 { armBodyShimmer() }
 
         case .idle where face.grid:
-            // The grid: the idle face IS one row per live session (WS-B, ruled).
-            // Ruled strip: a small letterspaced AGENTS placard where the Ready
-            // pill would be — no "Ready", no "N waiting" (the count lives in the
-            // menu bar) — and the key line at the bottom: every gesture the grid
-            // answers to, in the panel's monospaced small type.
-            // Tracking 3.2 (was 1.6): the accepted draft's strip is airier —
-            // "A G E N T S" — and the title got shorter, so it can afford it.
-            // Indented past the collapse toggle, which sits at the panel's far
-            // left. Without this the icon draws straight through the "AG" of
-            // AGENTS — the two were competing for the same 24pt, and the label
-            // won on paint order and lost on legibility.
-            // No count here. It said "8 OF 45" and shared a lane with the send
-            // receipt, so "✓ SENT" and the count fought for the same pixels —
-            // and the count was answering a question the list face now owns
-            // outright. The placard is a placard again.
-            let stripTitle = NSMutableAttributedString(attributedString: Widgets.letterspaced(
-                StateLegend.gridStripTitle, size: 10, tracking: 3.2,
-                color: StateLegend.Lens.chrome.color))
-            let indent = NSMutableParagraphStyle()
-            indent.firstLineHeadIndent = 24
-            stripTitle.addAttribute(.paragraphStyle, value: indent,
-                                    range: NSRange(location: 0, length: stripTitle.length))
-            stateLabel.attributedStringValue = stripTitle
-            hintLabel.font = StateLegend.Face.chrome(9.5)
-            gridFooter.isHidden = false
-            waitingRows.isHidden = false
-            collapseButton?.isHidden = isCollapsed
-            // Ask the pointer where it actually is, once, as the grid arms. A
-            // panel ordered out while the pointer was on it never gets an exit
-            // event, so the collapse control would come back wearing the
-            // chevron with nobody pointing at it. One point lookup on a face
-            // change is not a hot path; polling for it would be.
-            panelHover?.resync()
-            // Settings is an expanded-face affordance. The gear lives on
-            // `background` rather than inside the stack, so hiding the stack
-            // does not take it with it — it has to be named.
-            gearButton?.isHidden = isCollapsed
-            // The collapsed column is the same data at another width. Every
-            // widget the expanded face owns stays hidden behind it; render()
-            // remains the single place either one is decided.
-            if isCollapsed { strip?.show(rows: face.sessionRows) }
-            rebuildSessionRows()
+            renderGrid(searching: false)
 
         case .idle:
             // An idle face that is not the grid: the baseline says it all.
@@ -2826,29 +2800,8 @@ final class StatusHUD: NSObject {
             newSessionButton.isHidden = !face.offersNewSession
             restartAudioButton.isHidden = !face.offersAudioRestart
 
-        case .pastAgents:
-            // Built on OPEN and never repainted while you read it. That is not
-            // an optimisation, it is what makes this the one face that may
-            // scroll: the grid tears its rows down on every content change, and
-            // a list that did that under a scroll offset would throw you back
-            // to the top every time a lamp somewhere changed colour.
-            // Indented clear of the back chevron sharing this row (x 10–36;
-            // the stack's left inset is 14, so 30 puts the "P" at x 44 with an
-            // 8pt gap). The placardClearsChevron drill holds this geometry.
-            stateLabel.attributedStringValue = Widgets.letterspaced(
-                StateLegend.pastAgentsTitle.uppercased(), size: 10, tracking: 3.2,
-                color: StateLegend.Lens.chrome.color, headIndent: 30)
-            // One row, like the grid's: chevron, placard, gear. The gear stays
-            // — settings is reachable from here as it is from everywhere — and
-            // the collapse chevron is the one control this face replaces.
-            gearButton.isHidden = false
-            backButton.isHidden = true
-            collapseButton?.isHidden = true
-            pastBackButton?.isHidden = false
-            hintLabel.font = StateLegend.Face.chrome(9.5)
-            hintLabel.stringValue = pastList?.summary ?? ""
-            hintLabel.toolTip = nil
-            pastList?.isHidden = false
+        case .searching:
+            renderGrid(searching: true)
 
         case .settings:
             // A TAB BAR, as the design always had it. One scrolling column
@@ -2981,7 +2934,7 @@ final class StatusHUD: NSObject {
         // session the face does not show. If the chips cannot be rendered,
         // the fragments do not ride — the disclosure IS the license to attach.
         switch state {
-        case .settings, .pastAgents, .hidden:
+        case .settings, .searching, .hidden:
             break
         default:
             if let target = replyTargetForDrop?() {
@@ -3098,6 +3051,65 @@ final class StatusHUD: NSObject {
     ///
     /// What the identity is for is getting BACK to the session — so it is now a
     /// door (see `titleIsADoor`), which is the job it was actually doing.
+    /// The grid: one row per agent, lamps on first, and it scrolls. Searching
+    /// is the same face with a field over it (ruling 6, 30 Nov 2026).
+    private func renderGrid(searching: Bool) {
+        // The grid: the idle face IS one row per live session (WS-B, ruled).
+        // Ruled strip: a small letterspaced AGENTS placard where the Ready
+        // pill would be — no "Ready", no "N waiting" (the count lives in the
+        // menu bar) — and the key line at the bottom: every gesture the grid
+        // answers to, in the panel's monospaced small type.
+        // Tracking 3.2 (was 1.6): the accepted draft's strip is airier —
+        // "A G E N T S" — and the title got shorter, so it can afford it.
+        // Indented past the collapse toggle, which sits at the panel's far
+        // left. Without this the icon draws straight through the "AG" of
+        // AGENTS — the two were competing for the same 24pt, and the label
+        // won on paint order and lost on legibility.
+        // No count here. It said "8 OF 45" and shared a lane with the send
+        // receipt, so "✓ SENT" and the count fought for the same pixels —
+        // and the count was answering a question the list face now owns
+        // outright. The placard is a placard again.
+        let stripTitle = NSMutableAttributedString(attributedString: Widgets.letterspaced(
+            StateLegend.gridStripTitle, size: 10, tracking: 3.2,
+            color: StateLegend.Lens.chrome.color))
+        let indent = NSMutableParagraphStyle()
+        // Clear of the back chevron while searching (x 10 to 36), and of the
+        // collapse toggle otherwise.
+        indent.firstLineHeadIndent = searching ? 30 : 24
+        stripTitle.addAttribute(.paragraphStyle, value: indent,
+                                range: NSRange(location: 0, length: stripTitle.length))
+        stateLabel.attributedStringValue = stripTitle
+        hintLabel.font = StateLegend.Face.chrome(9.5)
+        // Searching is the grid with a field over it. With no words in
+        // the field the rows stay; with words, the answers take their
+        // place. The collapse control gives way to the way back.
+        let answers = searching && (searchList?.showsResults ?? false)
+        gridFooter.isHidden = searching
+        waitingRows.isHidden = answers
+        searchList?.isHidden = !searching
+        searchBackButton?.isHidden = !searching
+        collapseButton?.isHidden = isCollapsed || searching
+        if searching {
+            hintLabel.stringValue = searchList?.summary ?? ""
+            hintLabel.toolTip = nil
+        }
+        // Ask the pointer where it actually is, once, as the grid arms. A
+        // panel ordered out while the pointer was on it never gets an exit
+        // event, so the collapse control would come back wearing the
+        // chevron with nobody pointing at it. One point lookup on a face
+        // change is not a hot path; polling for it would be.
+        panelHover?.resync()
+        // Settings is an expanded-face affordance. The gear lives on
+        // `background` rather than inside the stack, so hiding the stack
+        // does not take it with it — it has to be named.
+        gearButton?.isHidden = isCollapsed
+        // The collapsed column is the same data at another width. Every
+        // widget the expanded face owns stays hidden behind it; render()
+        // remains the single place either one is decided.
+        if isCollapsed { strip?.show(rows: face.sessionRows) }
+        rebuildSessionRows()
+    }
+
     private func renderTitle() {
         titleLabel.isHidden = face.title.isEmpty
         guard !face.title.isEmpty else { titleLabel.stringValue = ""; return }
@@ -3284,118 +3296,32 @@ final class StatusHUD: NSObject {
     /// it is intrinsic type height that no constant states.
     private static let gridChromeHeight: CGFloat = 153
 
-    /// The two surfaces PARTITION one ordered list: what the grid draws, and
-    /// everything else. Ruled 12 Aug — "if they're on the main grid, they
-    /// should not appear here, by definition."
+    /// The rows whose lamp is on, in the order the grid draws them. Every one
+    /// of them is drawn: the window scrolls, so nothing is left out for want
+    /// of room (ruling 6, 30 Nov 2026).
     ///
-    /// Stated as a split of one array rather than as a filter on two queries,
-    /// because a filter can be wrong in both directions at once and a split
-    /// cannot: every session is in exactly one of these, and the proof is that
-    /// they are a prefix and its remainder. A session that leaves the grid
-    /// because something more urgent arrived appears in the list the moment it
-    /// does, with no second rule to keep in agreement.
-    static func pastAgents(_ rows: [SessionRow],
-                           screen: NSScreen? = NSScreen.main,
-                           book: ProjectBook = ProjectStore.shared.current) -> [SessionRow] {
-        // Everything the grid did not draw, named by id rather than counted
-        // off the front. It WAS a `dropFirst` of the grid's count, which is
-        // only correct while the array is sorted so the grid's rows are its
-        // leading run — and the moment membership became a predicate rather
-        // than a length, that stopped being true. It failed loudly the same
-        // evening: `gridAndListAreDisjoint` and `nothingIsLost` both went red,
-        // which is a session drawn on neither face.
-        let drawn = Set(gridRows(rows, screen: screen, book: book).map(\.id))
-        return rows.filter { !drawn.contains($0.id) }
-    }
-
-    /// The rows the grid actually DRAWS — the count below, filled in
-    /// priority order: lit first, then alive-but-quiet, then dead last.
-    ///
-    /// Ruled 18 Aug, on Robert's screenshot of row `0f2ea0d4` sitting on the
-    /// grid with a dark socket while the process agreed it was idle: *"Why is
-    /// there an idle fucking lamp? A turned-off lamp? In the goddamn grid. The
-    /// grid. Is for lit. Fucking lamps. Idle lamps going past agents."* That
-    /// ruling itself pre-empted exactly this reversal, in its own doc comment
-    /// on the ORIGINAL version of this function: "Dead rows still sort last
-    /// and still only reach the grid when the floor has slots going spare. If
-    /// that is also wrong it is a separate ruling, with its own drills." It
-    /// was: reversed 23 Aug, on a fresh screenshot — a dead test session
-    /// (killed minutes earlier, on purpose) sitting in a floor slot while a
-    /// genuinely live, idle session was bumped to the list instead. `.running`
-    /// (alive, quiet) now competes for floor slots ahead of `.unlit` (dead) —
-    /// still behind lit, and still gone the moment something urgent needs the
-    /// room, same as before.
-    ///
-    /// `switchedOff` still leaves entirely, same reasoning as 18 Aug: the
-    /// switch's whole job is to make a session idle by hand, and a row that
-    /// competes for a floor slot despite being switched off would make the
-    /// switch look broken. It is simply no longer classed WITH `.running` for
-    /// that purpose — it is its own exclusion, checked first.
-    ///
-    /// Split from `gridRowsShown` because that number is GEOMETRY — how tall
-    /// the panel is worth being, which is why it may exceed the rows that
-    /// exist and why the floor holds on a quiet machine. Folding membership
-    /// into it collapsed the floor and shipped a regression earlier the same
-    /// evening (18 Aug).
-    ///
-    /// The ordering/selection itself moved to Core (App-lane P6, 24 Aug —
-    /// `SessionRow.gridRows`); this is now the thin AppKit half, turning a
-    /// screen into a plain capacity count for the Core function to work
-    /// from. It has no opinion about which rows win, only about how many
-    /// slots there are to win.
+    /// Until that day this picked which rows won the screen's slots, and a
+    /// second face, Past Agents, drew the rest. Robert: "we want to get rid
+    /// of the past agents screen. Completely, and now we just scroll in our
+    /// grid."
     static func gridRows(_ rows: [SessionRow],
-                         screen: NSScreen? = NSScreen.main,
                          book: ProjectBook = ProjectStore.shared.current) -> [SessionRow] {
-        let capacity = gridRowCapacity(screen: screen)
-        let origin = SessionLineage.lastKnownOrigin
-        // Folders are pins: their rows win slots before loose rows do
-        // (ProjectLayout.gridRows, ruled 2 Oct 2026).
-        let first = ProjectLayout.gridRows(rows, capacity: capacity, floor: gridRowFloor,
-                                           book: book, origin: origin)
-        // A folder header is shorter than a row but not free: each one takes
-        // its height out of the row budget, so twenty rows and three folders
-        // still fit the screen twenty rows fitted. The rows that lose their
-        // slot go to Past Agents, by the same set difference as ever.
-        let headers = ProjectLayout.headerCount(first, book: book,
-                                                origin: SessionLineage.lastKnownOrigin)
-        guard headers > 0 else { return first }
-        let cost = Int((CGFloat(headers) * (FolderHeaderView.height + 1)
-                        / (GridRowView.height + 1)).rounded(.up))
-        let room = max(1, capacity - cost)
-        return ProjectLayout.gridRows(rows, capacity: room, floor: min(gridRowFloor, room),
-                                      book: book, origin: origin)
+        ProjectLayout.gridRows(rows, book: book, origin: SessionLineage.lastKnownOrigin)
     }
 
-    /// How many row-slots the panel is worth: every LIT session, or your top
-    /// eight, whichever is larger — clamped to what the screen can hold.
-    ///
-    /// RE-RULED 18 Aug, reversing the entitlement half of `27a49fd` on Robert's
-    /// instruction and his screenshot: *"Why is there an idle fucking lamp? A
-    /// turned-off lamp? In the goddamn grid. The grid. Is for lit. Fucking
-    /// lamps. Idle lamps going past agents."* Row `0f2ea0d4` was drawn on the
-    /// grid with an unlit socket; the process agreed it was idle.
-    ///
-    /// That earlier rule made ALIVENESS the entitlement, to stop live sessions
-    /// being sent to page two while slots stood empty. Its case survives intact
-    /// and is why the reversal is narrow: the sessions it was protecting were
-    /// working or blocked, and both are LIT, so they still hold their rows. The
-    /// only rows this takes back are the ones that are alive with nothing in
-    /// flight — which is precisely the state the user's own switch produces,
-    /// and it would be incoherent for the panel to file a session away when he
-    /// turns its lamp off and keep it when it goes out by itself.
-    ///
-    /// So the grid is the instrument for NOW, in one sentence: it draws lit
-    /// lamps. Everything else — idle, switched off, exited — is the list.
-    ///
-    /// The count itself moved to Core (App-lane P6, 24 Aug —
-    /// `SessionRow.shownCount`); this stays the AppKit half, same reason
-    /// as `gridRows` above.
-    static func gridRowsShown(_ rows: [SessionRow],
-                              screen: NSScreen? = NSScreen.main) -> Int {
-        SessionRow.shownCount(rows, capacity: gridRowCapacity(screen: screen), floor: gridRowFloor)
+    /// How tall the list's window is, in points. Every row whose lamp is on
+    /// shows without scrolling, up to what the screen holds. A quiet panel
+    /// fills up to the floor with rows whose lamp is off, and the window is
+    /// never taller than the list.
+    static func gridWindowHeight(on: CGFloat, off: CGFloat,
+                                 screen: NSScreen? = NSScreen.main) -> CGFloat {
+        let most = CGFloat(gridRowCapacity(screen: screen)) * (GridRowView.height + 1)
+        let floor = CGFloat(gridRowFloor) * GridRowView.height
+        return min(most, max(on, min(floor, on + off)))
     }
 
     func rebuildSessionRows() {
+        if gridScrolling { rowsDirty = true; return }
         if rowsHeld {
             if heldGridIsStale() {
                 releaseHeldGrid(because: "the gesture that held it is gone")
@@ -3406,7 +3332,11 @@ final class StatusHUD: NSObject {
         }
         rowsDirty = false
         gridLines = []
+        // The window keeps its place while the rows under it are rebuilt. A
+        // lamp that changes colour must not throw the reader back to the top.
+        let keptOffset = gridScroll.contentView.bounds.origin.y
         waitingRows.removeAllArrangedSubviews()
+        gridDoc.removeAllArrangedSubviews()
         waitingRows.spacing = 0
 
         func hairline(_ color: NSColor) -> NSView {
@@ -3439,6 +3369,13 @@ final class StatusHUD: NSObject {
         }
         let book = projects.current
         let shown = Self.gridRows(face.sessionRows, book: book)
+        // A row whose lamp is off says when it last spoke, in the column
+        // where a lit row gives its reason. "When did I last touch it" is the
+        // question you scroll down here with (ruled 19 Aug, for the old list).
+        let now = Date()
+        let off = SessionRow.offRows(face.sessionRows).map { row in
+            row.lastActivity.map { row.withAux(SessionActivity.lastMovedLabel($0, now: now)) } ?? row
+        }
         // ONE callsign column (ruled 05 Aug): sized to the widest callsign on
         // show, capped at 38% of the grid. Per-row widths made every name
         // truncate at its own x and the right side read as a rag, not a
@@ -3448,7 +3385,7 @@ final class StatusHUD: NSObject {
             Self.gridWidth * GridRowView.auxFraction,
             // A row's id shows only on hover and takes its own width, so only
             // the reasons shown at rest size the shared column.
-            shown.filter { !$0.auxIsId }.map {
+            (shown + off).filter { !$0.auxIsId }.map {
                 ceil(($0.aux as NSString)
                     .size(withAttributes: [.font: GridRowView.auxFont]).width)
             }.max() ?? 0)
@@ -3478,81 +3415,96 @@ final class StatusHUD: NSObject {
             if case .header = lines[index + 1] { return true }
             return group(of: lines[index]) != group(of: lines[index + 1])
         }
+        var onHeight: CGFloat = 0
+        func add(_ view: NSView, height: CGFloat) {
+            gridDoc.addArrangedSubview(view)
+            onHeight += height
+        }
+        func makeRow(_ item: SessionRow) -> GridRowView {
+            let row = GridRowView(item: item, auxWidth: auxWidth, target: self,
+                                  action: #selector(sessionRowTapped(_:)))
+            // The lamp column is the agent's switch, on every row, and it
+            // reads one fact: on turns it off, off turns it on. "It does not
+            // kill the process" (18 Aug). See `SessionRow.lampAction`.
+            switch SessionRow.lampAction(for: item) {
+            case .turnOff: row.onLampTap = { [weak self] in self?.onClearLamp?(item.id) }
+            case .turnOn: row.onLampTap = { [weak self] in self?.onRestoreLamp?(item.id) }
+            }
+            // The same right-click on every row (ruling 6). The END SESSION
+            // item NAMES its target, and that IS the confirmation: a
+            // right-click, then a click on a sentence containing the right
+            // name. No dialog after that.
+            row.menu = rowMenu(for: item)
+            return row
+        }
         for (index, line) in lines.enumerated() {
             let item: SessionRow
             switch line {
             case let .header(folder, lamp, hollow, lit, members):
                 let header = folderHeader(folder, lamp: lamp, hollow: hollow, lit: lit,
                                           members: members)
-                waitingRows.addArrangedSubview(header)
+                add(header, height: FolderHeaderView.height)
                 gridLines.append((header, line))
                 if changesGroup(after: index) {
-                    waitingRows.addArrangedSubview(hairline(StateLegend.Palette.hairlineSoft))
+                    add(hairline(StateLegend.Palette.hairlineSoft), height: 1)
                 }
                 continue
             case let .row(row, _):
                 item = row
             }
-            let row = GridRowView(item: item, auxWidth: auxWidth, target: self,
-                                  action: #selector(sessionRowTapped(_:)))
+            let row = makeRow(item)
             row.onDrag = { [weak self, weak row] phase, event in
                 guard let self, let row else { return }
                 self.rowDragged(item.id, from: row, phase: phase, event: event)
             }
-            // The lamp column is the session's power switch, on every row.
-            // Until 18 Aug only `.ready` got a target, so the column was a
-            // control on one row in ten and part of the row everywhere else —
-            // and a dark lamp, the one people reach for to bring a session
-            // back, did whatever the ROW did. See `StateLegend.lampAction`.
-            switch SessionRow.lampAction(for: item, on: .grid) {
-            // On the grid the lamp files a session away. Every lit row, not
-            // just green: "clicking an ON lamp turns it off. Turns it to idle.
-            // It does not kill the process."
-            case .turnOff:
-                row.onLampTap = { [weak self] in self?.onClearLamp?(item.id) }
-            case .revive:
-                row.onLampTap = { [weak self] in
-                    self?.onRevive?(item.id, item.name)
-                }
-            case .turnOn:
-                // Unreachable: a filed row is never drawn on the grid — see
-                // `gridRowsShown`. Logged rather than ignored, because if it
-                // ever fires the membership rule has come apart.
-                Permissions.log("grid: row \(item.id.prefix(8)) asked for turnOn "
-                    + "on the grid — a filed row was drawn where it cannot be")
-            }
-            // GO TO AGENT and END SESSION ride the right-click, on exactly the
-            // rows that have a process behind them — the same grammar the Past
-            // Agents face has used since 13 Aug, now on the face people actually
-            // look at. The terminate item NAMES its target, and that IS the
-            // confirmation: a right-click, then a click on a sentence containing
-            // the right name. No dialog after that, and none here either — the
-            // grid would otherwise be the only surface in the app that asks twice.
-            row.menu = rowMenu(for: item)
             if case let .row(_, folder?) = line {
                 let member = FolderMemberView(row: row, folderId: folder, width: Self.gridWidth)
-                waitingRows.addArrangedSubview(member)
+                add(member, height: GridRowView.height)
                 gridLines.append((member, line))
             } else {
-                waitingRows.addArrangedSubview(row)
+                add(row, height: GridRowView.height)
                 row.widthAnchor.constraint(equalToConstant: Self.gridWidth).isActive = true
                 gridLines.append((row, line))
             }
             if changesGroup(after: index) {
-                waitingRows.addArrangedSubview(hairline(StateLegend.Palette.hairlineSoft))
+                add(hairline(StateLegend.Palette.hairlineSoft), height: 1)
             }
         }
+        // The rows whose lamp is off, below the ones whose lamp is on. One
+        // rule marks where the lamps end. These rows do not sit in folders
+        // and do not drag: a folder holds work in hand (rule 8 of
+        // ruling-project-folders.md, which described the old list).
+        var offHeight: CGFloat = 0
+        if !off.isEmpty {
+            if !lines.isEmpty {
+                gridDoc.addArrangedSubview(hairline(StateLegend.Palette.hairline))
+                offHeight += 1
+            }
+            for item in off {
+                let row = makeRow(item)
+                gridDoc.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalToConstant: Self.gridWidth).isActive = true
+                offHeight += GridRowView.height
+            }
+        }
+        let window = Self.gridWindowHeight(on: onHeight, off: offHeight)
+        gridScrollHeight.constant = window
+        waitingRows.addArrangedSubview(gridScroll)
+        // Back where the reader was, or as near as the new list allows.
+        gridDoc.layoutSubtreeIfNeeded()
+        let furthest = max(0, onHeight + offHeight - window)
+        gridScroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, keptOffset), furthest)))
+        gridScroll.reflectScrolledClipView(gridScroll.contentView)
         // The proactive half (ruled 05 Aug addendum): the "+" placard kicks off
-        // a fresh session — same code path as the menu item. Ruled 12 Aug it
-        // shares its row with PAST AGENTS: both are ways of putting an agent on
-        // this list, one by starting it and one by bringing it back, and two
-        // 32pt rows for two halves of one idea was a row too many.
+        // a fresh session — same code path as the menu item. It shares its row
+        // with SEARCH, which opens a field over this same list. The second
+        // half was PAST AGENTS, a second screen, until 30 Nov 2026.
         waitingRows.addArrangedSubview(hairline(StateLegend.Palette.hairlineSoft))
         let newRow = SplitPlacardRowView(
             width: Self.gridWidth, target: self,
             leadingHarness: AgentDefaults.defaultTarget,
             leading: (StateLegend.newAgentTitle, "+", #selector(newSessionRowTapped)),
-            trailing: (StateLegend.pastAgentsTitle, "↺", #selector(pastAgentsRowTapped)))
+            trailing: (StateLegend.searchTitle, "⌕", #selector(searchRowTapped)))
         waitingRows.addArrangedSubview(newRow)
         newRow.widthAnchor.constraint(equalToConstant: Self.gridWidth).isActive = true
         waitingRows.addArrangedSubview(hairline(StateLegend.Palette.hairlineSoft))
@@ -3572,8 +3524,6 @@ final class StatusHUD: NSObject {
         // singleLine proves the labels can never recreate the orphan fragments
         // ("**Voices for lif") between rows.
         let ready = shown.filter { $0.lamp == .ready }.count
-        let closed = shown.filter { $0.lamp == .unlit }.count
-        let revivable = shown.filter(\.revivable).count
         let singleLine = shown.allSatisfy {
             !$0.name.contains("\n") && !$0.aux.contains("\n")
         }
@@ -3584,8 +3534,8 @@ final class StatusHUD: NSObject {
         Permissions.log("grid harness: codex \(codexShown)/\(codexAll) shown, "
             + "claude-code \(shown.count - codexShown)/"
             + "\(face.sessionRows.count - codexAll) shown")
-        Permissions.log("grid: \(shown.count) of \(face.sessionRows.count) rows "
-            + "(\(ready) ready, \(closed) closed, \(revivable) revivable) "
+        Permissions.log("grid: \(shown.count) on, \(off.count) off "
+            + "(\(ready) ready, window \(Int(window))pt of \(Int(onHeight + offHeight))pt) "
             + "rowH=\(Int(GridRowView.height)) "
             + "cols=\(Int(GridRowView.lampColumn))/flex/aux\(Int(auxWidth)) "
             + "lamps=circular singleLine=\(singleLine)")
@@ -3629,7 +3579,7 @@ final class StatusHUD: NSObject {
     }
 
     /// Wired by the app: build the list and show it.
-    var onOpenPastAgents: (() -> Void)?
+    var onOpenSearch: (() -> Void)?
     /// Wired by the app: focus a LIVE session's terminal tab.
     var onGoToSession: ((String) -> Void)?
     /// Go to Agent through a program on this Mac (`SessionRow.Door.shell`).
@@ -3705,21 +3655,69 @@ final class StatusHUD: NSObject {
         return replyTargetForDrop?()
     }
 
-    /// The name a picked row was showing, for the receipt.
-    func pastListName(_ id: String) -> String {
-        face.sessionRows.first { $0.id == id }?.name ?? SessionRow.shortId(id)
+    // MARK: - The list under a moving finger
+
+    @objc nonisolated func gridScrollBegan() {
+        MainActor.assumeIsolated { gridScrolling = true }
     }
 
-    @objc nonisolated private func pastAgentsRowTapped() {
-        MainActor.assumeIsolated { onOpenPastAgents?() }
+    @objc nonisolated func gridScrollEnded() {
+        MainActor.assumeIsolated {
+            gridScrolling = false
+            if rowsDirty { refitGrid() }
+            hoverGridRowUnderPointer()
+        }
     }
 
-    /// Enter the list face; preparation is guarded by the list opening.
-    func showPastAgents(items: [PastAgentsList.Item]) {
-        guard transition(to: .pastAgents, because: "past agents opened") else { return }
-        currentTarget = nil
-        face = Face()
-        pastList.apply(items: items)
+    @objc nonisolated func gridScrollMoved() {
+        MainActor.assumeIsolated {
+            // The rows moved and the pointer did not, so no exit event comes.
+            // Each row still tracks its own enter and exit; this only lets go
+            // of the one that slid away.
+            for row in shownGridRowViews where row.isHovered { row.setHovered(false) }
+        }
+    }
+
+    /// Who is under the pointer now, asked of geometry once the list rests.
+    private func hoverGridRowUnderPointer() {
+        guard let window = panel, window.isVisible else { return }
+        let point = window.mouseLocationOutsideOfEventStream
+        guard gridScroll.convert(gridScroll.bounds, to: nil).contains(point) else { return }
+        for row in shownGridRowViews
+        where row.convert(row.bounds, to: nil).contains(point) { row.setHovered(true) }
+    }
+
+    /// Back to the first row. Called when the panel comes on screen: a list
+    /// left scrolled down would hide the lamps that are on.
+    func scrollGridToTop() {
+        gridScroll?.contentView.scroll(to: .zero)
+        gridScroll.map { $0.reflectScrolledClipView($0.contentView) }
+    }
+
+    /// To the last row. For a picture of the rows whose lamp is off.
+    func scrollGridToEnd() {
+        guard let gridScroll else { return }
+        gridDoc.layoutSubtreeIfNeeded()
+        let end = max(0, gridDoc.frame.height - gridScroll.contentView.bounds.height)
+        gridScroll.contentView.scroll(to: NSPoint(x: 0, y: end))
+        gridScroll.reflectScrolledClipView(gridScroll.contentView)
+    }
+
+    @objc nonisolated private func searchRowTapped() {
+        MainActor.assumeIsolated { onOpenSearch?() }
+    }
+
+    /// Open the search field over the grid. The rows stay where they are
+    /// until there are words to search for.
+    func showSearch(rows: [SessionRow], searchable: [AgentSearchList.Item]) {
+        guard transition(to: .searching, because: "search opened") else { return }
+        currentTarget = nil; currentEventId = nil
+        shownRows = rows
+        face = Face(body: "", sessionRows: rows, grid: true)
+        // The answers stand where the rows stood, at the same height, so the
+        // panel does not jump when the first letter is typed.
+        searchList.resultsHeight = max(240, waitingRows.frame.height)
+        searchList.open(searchable: searchable)
         render()
         // The one face that asks for typing, so the one face that takes key
         // status — and it takes it only after the face is on screen, so a
@@ -3727,8 +3725,18 @@ final class StatusHUD: NSObject {
         if let panel {
             panel.acceptsKey = true
             panel.makeKeyAndOrderFront(nil)
-            pastList.beginFiltering()
+            searchList.beginFiltering()
         }
+    }
+
+    /// The lamps moved while the search field was open. The rows under the
+    /// field follow them; the answers to a search do not move under a reader.
+    func refreshGridWhileSearching(_ rows: [SessionRow]) {
+        guard case .searching = state else { return }
+        shownRows = rows
+        face.sessionRows = rows
+        guard !searchList.showsResults else { return }
+        rebuildSessionRows()
     }
 
     @objc nonisolated private func newSessionRowTapped() {
@@ -4064,8 +4072,8 @@ final class StatusHUD: NSObject {
     /// stage — so a fast announcement never flashes a loading card on its way in.
     private var preparingPaint: DispatchWorkItem?
 
-    func goHomeFromPastAgents() {
-        pastList?.cancelSearch()
+    func goHomeFromSearch() {
+        searchList?.cancelSearch()
         releaseKeyboard()
         showIdle(rows: [])
     }
@@ -4108,7 +4116,7 @@ final class StatusHUD: NSObject {
     func armPaste(via door: String) {
         guard let panel, let target = handTarget() else { return }
         switch state {
-        case .settings, .pastAgents, .hidden: return
+        case .settings, .searching, .hidden: return
         default: break
         }
         pasteNote = nil
@@ -4268,7 +4276,7 @@ final class StatusHUD: NSObject {
                 return
             }
             guard let target = currentTarget else {
-                bodyLabel.stringValue = "That agent is no longer running, so there's no tab to open."
+                bodyLabel.stringValue = "There's no agent on this card to open."
                 return
             }
             goToSessionInFlight = true
@@ -4659,33 +4667,44 @@ final class StatusHUD: NSObject {
                 Track.record("row_clicked", ["action": "announce", "agent_id": Track.hash(id), "lamp": "none"])
                 onPickWaiting?(id); return
             }
-            let action = SessionRow.action(for: row)
-            Track.record("row_clicked", [
-                "action": Track.token(from: "\(action)"), "agent_id": Track.hash(id),
-                "lamp": .token(row.lamp.trackName), "read": .token(row.read.trackName),
-                "harness": .token(row.harness ?? "unknown"),
-                "position": .int(face.sessionRows.firstIndex(where: { $0.id == id }) ?? -1),
-            ])
-            switch action {
-            case .announce: onPickWaiting?(id)
-            // Every live lamp but green lands here, for three different
-            // reasons and one verb. Amber already carries its reason in its
-            // own column, and the thing it cannot tell you is which tab to
-            // fix it in. Blue is mid-turn, so there is no finished turn to
-            // read back and the pane is already writing what an announcement
-            // would paraphrase. Dark has a turn, but you have already heard
-            // it — announce found nothing waiting and returned to the grid,
-            // which is a control that did nothing at all.
-            case .goToAgent: onGoToSession?(id)
-            // The same verb through the door this row carries. A remote agent
-            // has no pane to focus, and its provider already said where it
-            // lives; opening that is what Go to Agent MEANS for it.
-            case .openPage(let url): NSWorkspace.shared.open(url)
-            case .openShell(let command, let directory): onOpenShell?(command, directory)
-            case .attachPane(let name): onAttachPane?(name)
-            case .revive: onRevive?(id, row.name)
-            case .none: refuseRowTap(id)
-            }
+            rowPicked(row, face: "grid")
+        }
+    }
+
+    /// The tap, for every row wherever it is drawn: the grid, the rows whose
+    /// lamp is off below it, and an answer to a search. One function, so a
+    /// row means one thing in all three places.
+    func rowPicked(_ row: SessionRow, face surface: String) {
+        let id = row.id
+        // Searching is a field over the grid. Acting on a row closes it.
+        if case .searching = state { onBreadcrumbHome?() }
+        let action = SessionRow.action(for: row)
+        Track.record("row_clicked", [
+            "action": Track.token(from: "\(action)"), "agent_id": Track.hash(id),
+            "lamp": .token(row.lamp.trackName), "read": .token(row.read.trackName),
+            "harness": .token(row.harness ?? "unknown"),
+            "position": .int(face.sessionRows.firstIndex(where: { $0.id == id }) ?? -1),
+            "face": .token(surface), "lamp_on": .bool(!row.switchedOff),
+        ])
+        // A tap on a row whose lamp is off turns the lamp on first (ruled
+        // 19 Aug: "it should turn the lamp on, open the agent card. Because
+        // clicking on it obviously means I want it to be alive"). The switch
+        // is written BEFORE the card is asked for, so the repaint the card
+        // triggers already knows this row is on.
+        if row.switchedOff { onRestoreLamp?(id) }
+        switch action {
+        case .announce: onPickWaiting?(id)
+        // Amber, and a row with nothing recorded to read (15 Sep, 21 Sep).
+        // The agent's process starts behind this if it has none.
+        case .goToAgent: onGoToSession?(id)
+        // The same verb through the door this row carries. A remote agent
+        // has no pane to focus, and its provider already said where it
+        // lives; opening that is what Go to Agent MEANS for it.
+        case .openPage(let url): NSWorkspace.shared.open(url)
+        case .openShell(let command, let directory): onOpenShell?(command, directory)
+        case .attachPane(let name): onAttachPane?(name)
+        case .continueTurn: onContinueTurn?(id, row.name)
+        case .none: refuseRowTap(id)
         }
     }
 
@@ -4700,8 +4719,7 @@ final class StatusHUD: NSObject {
     /// seconds of strip and has to be readable at a glance, while the log is
     /// where somebody asks WHY tomorrow.
     func refuseRowTap(_ id: String) {
-        Permissions.log("grid: tap on \(id.prefix(8)) — unlit and not revivable, "
-            + "no action (liveness unproven, or its directory is gone)")
+        Permissions.log("grid: tap on \(id.prefix(8)), a remote row with no door; no action")
         flashNotice(StateLegend.cannotReopenNotice)
     }
 
@@ -4728,8 +4746,8 @@ final class StatusHUD: NSObject {
     /// submenu with one row per ready agent (12 Oct; it was one item naming
     /// the other harness). END SESSION stays last and separated because it
     /// is the only destructive verb.
-    private func rowMenu(for item: SessionRow) -> NSMenu? {
-        guard SessionRow.isLive(item) else { return nil }
+    func rowMenu(for item: SessionRow) -> NSMenu? {
+        guard SessionRow.hasDoor(item) else { return nil }
         let menu = NSMenu()
         let go = NSMenuItem(title: "Go to agent",
                             action: #selector(goToAgentGridRowPicked(_:)),
@@ -4829,7 +4847,7 @@ final class StatusHUD: NSObject {
     /// For the launch drill: which grid rows exist and whether each carries the
     /// row menu — asserted against liveness, never assumed from it.
     var gridRowsForTesting: [(id: String, hasMenu: Bool)] {
-        waitingRows.arrangedSubviews.compactMap {
+        gridDoc.arrangedSubviews.compactMap {
             // A row inside a project folder is wrapped in its indent.
             guard let row = ($0 as? GridRowView) ?? ($0 as? FolderMemberView)?.row,
                   let id = row.identifier?.rawValue

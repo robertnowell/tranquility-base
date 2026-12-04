@@ -16,7 +16,7 @@ extension StatusHUD {
 
     /// Every agent row on the grid, whether loose or inside a folder.
     var shownGridRowViews: [GridRowView] {
-        waitingRows.arrangedSubviews.compactMap {
+        gridDoc.arrangedSubviews.compactMap {
             ($0 as? GridRowView) ?? ($0 as? FolderMemberView)?.row
         }
     }
