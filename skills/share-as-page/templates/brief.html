@@ -13,7 +13,7 @@
      "Artifacts". -->
 <meta name="intranet:session" content="FILL: FULL SESSION ID">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title><!-- TITLE: two to five words, the message, not the topic --></title>
+<title><!-- TITLE: the same words as the h1: the subject and the kind of page --></title>
 <meta name="description" content="FILL: one sentence">
 <meta name="intranet:brand" content="FILL: BRAND">
 <meta name="intranet:type" content="FILL: research|page|runbook|plan|audit|design">
@@ -42,7 +42,7 @@
 :root{--panel:#f2f3f4;--panel-ink:#1a1c1f;--panel-line:#d6d9dd;--diff-add-bg:#dafbe1;--diff-add:#116329;--diff-del-bg:#ffebe9;--diff-del:#82071e;--mark:#ffd400}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--panel:#1e2024;--panel-ink:#e8e9eb;--panel-line:#3a3d42;--diff-add-bg:#12351c;--diff-add:#7ee787;--diff-del-bg:#3b1a1c;--diff-del:#ffa198}}
 
-/* LEVEL 1: the message. A short headline at seven times body size, one lede, one dark block for what needs them. */
+/* LEVEL 1: the head. A title that names the page, a lede that gives the purpose and the answer, one dark block for what needs them. */
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:17px;line-height:1.45;-webkit-font-smoothing:antialiased}
 /* THE TEXT IS 720px WIDE AND THE EVIDENCE IS 1000px. Ruled 28 Sep 2026 after the editorial pass: Distill and Tufte hold
@@ -50,13 +50,14 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font
 main{max-width:1000px;margin:0 auto;padding:56px 20px 96px}
 h1,.lede,.you,h2,.head,.d>p,.tail,.k,.quote{max-width:720px}
 .k{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-/* THE HEADLINE IS THREE TO SIX WORDS AT SEVEN TIMES BODY SIZE. Measured 27 Sep on
-   typesafe.ai: h1 140px Medium in four words, h2 64px, body 17px. A sentence at 54px
-   over 16px body was "how long that headline is, how relatively indistinguished".
-   The sentence moves to the lede, in bold. The headline is the message in the fewest
-   words that still say it: "Two chips moved." "Told is not adopted." */
-h1{font-size:clamp(56px,11.5vw,112px);line-height:.95;letter-spacing:-.035em;font-weight:600;color:var(--heading);margin:18px 0 28px;max-width:none}
-.lede{font-size:24px;line-height:1.3;color:var(--muted);max-width:30ch;margin:0}
+/* THE TITLE NAMES THE SUBJECT AND THE KIND OF PAGE, IN FOUR TO NINE WORDS, AT FOUR
+   TIMES BODY SIZE. Ruled 5 Dec 2026. From 27 Sep it was the message in three to six
+   words at 112px, and a message that short dropped its subject: 120 of 141 pages in
+   four days had a headline without the first word of their own file name. A title
+   of six words does not fit at 112px, so it is 68px. The answer stays in the lede,
+   in bold, after the purpose. */
+h1{font-size:clamp(40px,7vw,68px);line-height:1.02;letter-spacing:-.03em;font-weight:600;color:var(--heading);margin:18px 0 28px;max-width:none}
+.lede{font-size:24px;line-height:1.3;color:var(--muted);max-width:38ch;margin:0}
 .lede b{color:var(--heading);font-weight:600}
 .you{margin:44px 0 0;padding:22px 24px;border-radius:12px;background:var(--heading);color:var(--bg)}
 .you .k{color:#b9c48f}
@@ -139,8 +140,8 @@ figcaption .src{color:var(--muted)}
 </style></head><body><main>
 
 <div class="k"><!-- KICKER: two items, brand and date. Nothing else. --></div>
-<h1><!-- TITLE: three to six words, the message. "Two chips moved." The full claim goes in the lede, in bold. --></h1>
-<p class="lede"><b><!-- The one-sentence claim with a verb. --></b> <!-- Two more sentences at most, under 45 words in all. --></p>
+<h1><!-- TITLE: four to nine words, no full stop: the subject and the kind of page. "Nav menu Contentful schema: design proposal" --></h1>
+<p class="lede"><!-- PURPOSE: one or two sentences. Who the page is for, and which question or request it answers. --> <b><!-- The answer: one sentence with a verb. --></b> <!-- One more sentence at most, under 50 words in all. --></p>
 
 <!-- NEEDS YOU. Always present, directly under the lede. If nothing needs them, say that in the same block. -->
 <div class="you"><div class="k">Needs you · <!-- one thing | two decisions | nothing to decide --></div>

@@ -1062,8 +1062,11 @@ def _evidence_flags(body):
 # that break the rules a parser can count, and asks for a rewrite while the
 # writer still has the page open. Prose only: pre, code, tables, quotes, svg
 # and the stamped footer are evidence, quoted exactly, and are removed first.
-# What it counts: semicolons, sentences over twenty words, and a headline with
-# no finite verb. The verb test is a heuristic, tuned on the 24 Oct audit's
+# What it counts: semicolons and sentences over twenty words. Since 5 Dec 2026
+# the title is a name, not a sentence, so a title with no verb is no longer
+# quoted here. _shape_ask checks the title. The verb test below stays for the
+# telemetry field headline_has_verb, which now measures how many pages took the
+# title rule. The verb test is a heuristic, tuned on the 24 Oct audit's
 # headlines (Tests: test_hqpage.py): a listed verb counts when something that
 # can be a subject comes before it, and a quantity at the start of a clause
 # ("Four fixes, five checks") marks a noun. A comma-joined headline gets no
@@ -1132,14 +1135,9 @@ def html_unescape(s):
     import html as _h
     return _h.unescape(s)
 def _ste_flags(body):
-    """[(rule, sentence)] for the rules a parser can count, headline first."""
+    """[(rule, sentence)] for the rules a parser can count. The title is not prose."""
     found = []
-    h1 = re.search(r"<h1\b[^>]*>(.*?)</h1>", body, flags=re.S | re.I)
-    if h1:
-        head = re.sub(r"\s+", " ", html_unescape(re.sub(r"<[^>]+>", " ", h1.group(1)))).strip()
-        if head and not _ste_headline_has_verb(head):
-            found.append(("headline with no verb", head))
-    for s in _ste_prose(body):
+    for s in _ste_prose(re.sub(r"<h1\b[^>]*>.*?</h1>", " ", body, flags=re.S | re.I)):
         if ";" in s:
             found.append(("semicolon", s))
         elif len(s.split()) > 20:
@@ -1155,6 +1153,33 @@ def _ste_ask(body):
             "Rewrite these sentences under brief.md, Writing standard, then publish again. "
             "Complete sentences with a verb, twenty words at most, no semicolons."
             % (len(found), "" if len(found) == 1 else "s", "s" if len(found) == 1 else "", more, lines))
+
+
+# THE TITLE AND THE PURPOSE (5 Dec 2026; brief.md, The shape). The title names
+# the subject and the kind of page, and the lede starts with the purpose. From
+# 27 Sep the title was a message of three to six words, and 120 of 141 pages in
+# four days dropped their subject from it. A parser cannot tell if a title names
+# its subject. It can count three signs of the old shape: a full stop, a length
+# outside four to nine words, and a lede that opens on the bold answer.
+def _h1_text(body):
+    h1 = re.search(r"<h1\b[^>]*>(.*?)</h1>", body, flags=re.S | re.I)
+    return re.sub(r"\s+", " ", html_unescape(re.sub(r"<[^>]+>", " ", h1.group(1)))).strip() if h1 else ""
+def _title_flags(body):
+    flags = []
+    head = _h1_text(body)
+    if head:
+        n = len(head.split())
+        if head[-1] in ".!":
+            flags.append("the title ends in a full stop: it is a name, not a sentence. It names the subject "
+                         "and the kind of page (\"Nav menu Contentful schema: design proposal\"), "
+                         "and the answer goes bold in the lede")
+        if n < 4 or n > 9:
+            flags.append("the title is %d word%s; it is four to nine and names the subject and the kind of page"
+                         % (n, "" if n == 1 else "s"))
+    if re.search(r'<p\b[^>]*class="lede"[^>]*>\s*<b\b', body, flags=re.I):
+        flags.append("the lede opens on the bold answer: start it with one or two sentences that say "
+                     "who the page is for and which question or request it answers")
+    return flags
 
 
 def _shape_ask(path):
@@ -1176,7 +1201,7 @@ def _shape_ask(path):
     paras = [words(m) for m in re.findall(r"<p\b[^>]*>(.*?)</p>", body, flags=re.S | re.I)]
     longest = max(paras) if paras else 0
     heads = [re.sub(r"<[^>]+>", " ", h).strip()
-             for h in re.findall(r"<h[1-3]\b[^>]*>(.*?)</h[1-3]>", body, flags=re.S | re.I)]
+             for h in re.findall(r"<h[2-3]\b[^>]*>(.*?)</h[2-3]>", body, flags=re.S | re.I)]
     heads += [re.sub(r"<[^>]+>", " ", h).strip()
               for h in re.findall(r'<span class="c">(.*?)(?:<em>|</span>)', body, flags=re.S | re.I)]
     verb = re.compile(r"\b(is|are|was|were|has|have|had|did|does|do|will|can|cannot|not|never|"
@@ -1220,13 +1245,7 @@ def _shape_ask(path):
     flags += _evidence_flags(body)
     if shots == 0:
         flags.append("no screenshot: if any claim is about a UI, open the browser and shoot it")
-    # The headline is the message in three to six words; a sentence up there is
-    # the pre-27-Sep shape ("how long that headline is").
-    h1 = re.search(r"<h1\b[^>]*>(.*?)</h1>", body, flags=re.S | re.I)
-    if h1:
-        hw = len(re.sub(r"<[^>]+>", " ", h1.group(1)).split())
-        if hw > 7:
-            flags.append("the headline is %d words; it is three to six, the claim sentence goes bold in the lede" % hw)
+    flags += _title_flags(body)
     tpl = ""
     if old_boxes:
         tpl = (" OLD ARTIFACT BOXES: the beige class=\"art\" boxes were replaced on 27 Sep 2026. "
@@ -1245,7 +1264,7 @@ def _shape_ask(path):
         skill = skill or _os.path.expanduser("~/.claude/skills/share-as-page")
         tpl = (" NOT ON THE BRIEF TEMPLATE: since 25 Sep 2026 a report starts from "
                + _os.path.join(skill, "templates", "brief.html")
-               + " (one sentence at headline size, a dark needs-you block, one row per claim "
+               + " (a title that names the subject and the kind of page, a lede that starts with the purpose, a dark needs-you block, one row per claim "
                "with its artifact open under it) and reads "
                + _os.path.join(skill, "references", "brief.md")
                + " first. The worked example is "
@@ -1363,7 +1382,7 @@ def _record_page_metrics(path):
             "claims": len(re.findall(r'<section class="claim', body)),
             "semicolons": sum(1 for r, _ in found if r == "semicolon"),
             "long_sentences": sum(1 for r, _ in found if r.endswith(" words")),
-            "headline_has_verb": not any(r == "headline with no verb" for r, _ in found),
+            "headline_has_verb": not _h1_text(body) or _ste_headline_has_verb(_h1_text(body)),
             "ste_flags": len(found),
         }
         log_dir = os.path.expanduser("~/Library/Application Support/VoiceDispatch/rules")
