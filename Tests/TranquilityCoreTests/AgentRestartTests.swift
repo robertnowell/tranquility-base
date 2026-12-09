@@ -2,7 +2,7 @@ import XCTest
 @testable import TranquilityCore
 
 /// The 19 Aug ruling, drilled: a restarted agent is on the grid, not in Past
-/// Agents. Fixtures are the real clocks off this machine at 22:32 — session
+/// Agents. Narrowed 30 Nov 2026 by ruling 7 to the turn that stopped mid-way. Fixtures are the real clocks off this machine at 22:32 — session
 /// `04d50469`, killed between a tool call and its result and resumed seven
 /// minutes later, is the row Robert was pointing at.
 final class AgentRestartTests: XCTestCase {
@@ -63,31 +63,31 @@ final class AgentRestartTests: XCTestCase {
 
     // MARK: - The words, which follow the state
 
-    func testAnInterruptedTurnSaysSo() {
-        // `04d50469`: killed on a tool result. Its work is stranded, and that
-        // is different news from a conversation somebody reopened.
-        XCTAssertEqual(AgentRestart.reason(for: .working)?.short, "restarted mid-turn")
-        XCTAssertEqual(AgentRestart.reason(for: .stalled(reason: "silent for 2h"))?.short,
-                       "restarted mid-turn")
+    func testAStoppedTurnSaysSo() {
+        // `04d50469`: killed on a tool result. Its work is stranded. The words
+        // do not name a restart: the same row stands for every way a process
+        // ends in the middle of a turn (ruling 4, 16 Nov 2026).
+        XCTAssertEqual(AgentRestart.stopped(for: .working)?.short, "stopped mid-turn")
+        XCTAssertEqual(AgentRestart.stopped(for: .stalled(reason: "silent for 2h"))?.short,
+                       "stopped mid-turn")
     }
 
-    func testAReopenedConversationSaysThatInstead() {
-        // Ruled 19 Aug, widening the first cut: resurrecting an agent puts it
-        // on the grid whatever the old turn was doing. Nothing is stranded
-        // here, so the row says what is true — it is standing by for you.
-        XCTAssertEqual(AgentRestart.reason(for: .idle)?.short, "restarted, waiting on you")
-        XCTAssertEqual(AgentRestart.reason(for: nil)?.short, "restarted, waiting on you")
+    func testAFinishedTurnHasNothingToAdd() {
+        // Ruling 7, 30 Nov 2026: a restart changes nothing. A turn that had
+        // finished is green with a new process, an old one or none. It said
+        // "restarted, waiting on you" in amber from 19 Aug until then.
+        XCTAssertNil(AgentRestart.stopped(for: .idle))
+        XCTAssertNil(AgentRestart.stopped(for: nil))
     }
 
     func testAnErrorKeepsItsOwnWords() {
         // Already amber, already on the grid, and the error it names tells the
-        // reader more than the restart would.
-        XCTAssertNil(AgentRestart.reason(for: .blocked(reason: "usage limit")))
+        // reader more than the stop would.
+        XCTAssertNil(AgentRestart.stopped(for: .blocked(reason: "usage limit")))
     }
 
-    func testTheTwoRestartsDoNotReadAlike() {
-        XCTAssertNotEqual(AgentRestart.reason(for: .working)?.short,
-                          AgentRestart.reason(for: .idle)?.short)
+    func testTheWordsTellTheUserHowToResume() {
+        XCTAssertTrue(AgentRestart.stopped(for: .working)?.full.contains("continue") == true)
     }
 
     // MARK: - The field it all rests on

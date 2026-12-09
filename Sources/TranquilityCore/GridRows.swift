@@ -54,6 +54,15 @@ public extension GridAssembler {
         /// The user's own switch, both halves, read once per repaint.
         public var switchedOff: Set<String>
         public var switchedOn: Set<String>
+        /// The first day of the lamp rule (`LampSwitch.since`). An agent that
+        /// is in neither switch file is on when it last spoke on or after this
+        /// moment, and off before it. Nil means no first day is recorded, and
+        /// then only the switch files turn a lamp off.
+        public var lampSince: Date?
+        /// When each session's process was last seen idle while its file said
+        /// a turn was open (`TurnWitness.load`). Read only for a session with
+        /// no process to ask.
+        public var seenIdle: [String: Date]
         /// Reads a transcript. A closure because it touches the filesystem, and
         /// a test that had to lay down real transcripts to assert a lamp would
         /// be testing the filesystem.
@@ -137,7 +146,9 @@ public extension GridAssembler {
             closedCallsigns: [String: String] = [:],
             recordedTurns: Set<String>,
             remote: RemoteAgents = RemoteAgents(),
-            livenessKnown: Bool = true
+            livenessKnown: Bool = true,
+            lampSince: Date? = nil,
+            seenIdle: [String: Date] = [:]
         ) {
             self.waiting = waiting
             self.known = known
@@ -147,6 +158,8 @@ public extension GridAssembler {
             self.boundaries = boundaries
             self.switchedOff = switchedOff
             self.switchedOn = switchedOn
+            self.lampSince = lampSince
+            self.seenIdle = seenIdle
             self.evidence = evidence
             self.isHeadless = isHeadless
             self.family = family
@@ -174,6 +187,11 @@ public extension GridAssembler {
         /// Which harness each live row is, recorded so the card can ask the
         /// same question the rows answered and get the same answer.
         public var harnessById: [String: String]
+        /// Sessions whose process was seen idle on this read while their file
+        /// said a turn was open, and for which that is not written down yet.
+        /// The app records the moment (`TurnWitness.record`), so the fact
+        /// outlives the process.
+        public var sawIdle: [String] = []
     }
 
     /// The lamp a bucket draws. Three of them, and there is no fourth.
@@ -182,8 +200,8 @@ public extension GridAssembler {
     /// different things by the same colour. `.running` is deliberately absent:
     /// measured on 14 Sep, the quiet lamp was worn by 23 rows and every one of
     /// them was remote, which means this band invented a fourth lamp the local
-    /// grid had never used. `.unlit` is absent for the same reason in reverse —
-    /// it is reachable only through the user's own switch, or a dead process.
+    /// grid had never used. `.unlit` is absent too: since 30 Nov 2026 no band
+    /// assigns it, because a row never shows whether a process exists.
     static func lamp(for bucket: AgentPresentation) -> Lamp {
         switch bucket {
         case .yours: return .ready
@@ -301,30 +319,34 @@ public extension GridAssembler {
 
         // BAND 1: sessions with an unanswered turn.
         //
-        // **An unanswered turn does not keep a dead process lit** (fixed 14 Sep
-        // 2026). This band read `liveById` three times — for the restart
-        // check, for the dialog check, for the name — and never once asked
-        // whether the session was there at all, so a session whose process
-        // ended weeks ago kept the green lamp for as long as the store
-        // remembered its turn. Measured on the real panel: 201 of 223 green
-        // rows had no live process, and five of the twelve rows actually drawn
-        // were sessions that had ended days earlier.
+        // **An unanswered turn keeps its lamp when the process ends** (ruling
+        // 7, 30 Nov 2026). The turn is in the store, the card reads it from
+        // the store, and a reply starts the process through the one start
+        // function. Nothing the user does with this row needs a process to be
+        // there already.
         //
-        // That was an omission rather than a policy. The 11 Aug ruling already
-        // says a dead agent keeps its row and loses its lamp, and band 4
-        // implements exactly that; this band simply never joined in, because it
-        // was written when a waiting turn implied a waiting process. Under the
-        // three-lamp ruling it is also incoherent: green means "your turn" and
-        // there is nothing to take a turn.
+        // This is the third rule the band has had. Until 14 Sep it kept every
+        // row green and never asked about the process, and 201 of 223 green
+        // rows had none: a green row that could not take a reply. From 14 Sep
+        // it greyed those rows, and a restart of the Mac greyed the panel. The
+        // rows are green again because the defect was never the colour. It
+        // was that the reply had nowhere to land, and now it has.
         //
-        // Guarded on the witness having ANSWERED, not on it having found
-        // anyone: "the registry could not be read" and "nothing is running"
-        // are different answers and only the second greys the panel. Reading
-        // this off a non-empty map was the 10 Sep and 16 Sep failure: after a
-        // reboot nobody is running, so every remembered row stayed green.
-        // `smoothedLive` has already absorbed the transient misses by the
-        // time the rows are built.
+        // The process is still read for one thing: blue. Blue says the agent
+        // works now, and only a process can. `absent` is the registry having
+        // ANSWERED that nobody is there, never its silence (10 and 16 Sep).
         let livenessKnown = input.livenessKnown
+        let discoveredById = Dictionary(
+            input.discovered.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        // The harness of a session, with a process or without. The process
+        // names it; with none, the scan does, and then the transcript's own
+        // location. One answer for every band, so a row's harness does not
+        // change when its process ends.
+        func harness(of sessionId: String, transcriptPath: String?) -> String? {
+            input.liveById[sessionId]?.harness ?? discoveredById[sessionId]?.harness
+                ?? GridAssembler.harness(fromTranscript: transcriptPath)
+        }
+        var sawIdle: [String] = []
         var rows = input.waiting
             .filter { !providerOwned.contains($0.sessionId) }
             .map { (event: WaitingSession) -> SessionRow in
@@ -347,10 +369,22 @@ public extension GridAssembler {
             // terminal.
             let blocked = GridAssembler.blockedOnYou(input.liveById[event.sessionId],
                                                      resumed: resumed)
-            // The process is gone: the turn is still owed and still on the
-            // row, but nothing is standing there to take it. Revive-and-answer
-            // is one tap, which is what `revivable` is for.
-            let gone = livenessKnown && input.liveById[event.sessionId] == nil
+            // The turn after the owed one: the file moved on (a reply typed
+            // in the terminal) and that turn is open. With a process it is
+            // blue. With none, or under a process that came up later, it is
+            // a stopped turn, amber, by the same arbiter and in the same
+            // words as every other band (ruling 4). It was green here under a
+            // resumed process until 30 Nov 2026 ("you still owe it an
+            // answer"). Amber says the same thing and says why.
+            let live = input.liveById[event.sessionId]
+            let rowHarness = harness(of: event.sessionId, transcriptPath: event.transcriptPath)
+            let open = GridAssembler.verdict(
+                for: evidence, sessionId: event.sessionId, live: live,
+                boundary: input.boundaries[event.sessionId], isInFlight: false,
+                harness: rowHarness, livenessKnown: livenessKnown,
+                seenIdleAt: input.seenIdle[event.sessionId])
+            let stopped = open.witness == .restart ? open : nil
+            let fileWorking = evidence?.activity == .working && open.state == .working
             // Green says "you have not answered this". While a reply to this
             // very turn is in flight that is the most misleading thing the grid
             // can say — the cursor does not advance until the send confirms, so
@@ -365,25 +399,21 @@ public extension GridAssembler {
                 // every band so a row means the same thing wherever it sits. A
                 // blocked row spends the column on its reason, like every other
                 // amber row on the panel.
-                aux: blocked?.reason ?? SessionRow.shortId(event.sessionId),
-                lamp: gone ? .unlit : (blocked?.lamp
+                aux: blocked?.reason ?? stopped?.because ?? SessionRow.shortId(event.sessionId),
+                lamp: blocked?.lamp ?? stopped?.lamp
                     ?? (!resumed
-                        && (evidence?.activity == .working
+                        && (fileWorking
                             || input.supersedesWaiting(event.sessionId, event.latestId))
-                        ? .working : .ready)),
+                        ? .working : .ready),
                 // This band is the only one with a real read state: these rows
                 // HAVE a waiting turn. Everywhere else the answer is `.none`,
                 // which rests at the same intensity as `.opened` (16 Aug) — an
                 // idle session is not asking for you either.
-                // A dead session with an owed turn is the single best case for
-                // the revive tap there is: the answer is already written, it
-                // just has nowhere to land yet.
-                revivable: gone,
                 read: event.heard ? .opened : .unread,
                 // The hover carries the whole sentence, as it does on every
                 // other amber row — the column can only hold a clause.
-                detail: blocked?.detail,
-                harness: input.liveById[event.sessionId]?.harness,
+                detail: blocked?.detail ?? stopped?.detail,
+                harness: rowHarness,
                 // True by construction here (a waiting turn IS a Stop), and
                 // stated from the same set as every other band so the
                 // routing fact never depends on which band drew the row.
@@ -394,14 +424,24 @@ public extension GridAssembler {
                 // conversation (15 Sep: Remote Control's `bridge-session`
                 // lines put a sixteen-hour-old green row second on the panel).
                 lastActivity: evidence?.observedAt
-                    ?? Date(timeIntervalSince1970: Double(event.createdAtMs) / 1000))
+                    ?? Date(timeIntervalSince1970: Double(event.createdAtMs) / 1000),
+                fault: blocked == nil ? stopped.flatMap(GridAssembler.amber(verdict:)) : nil)
         }
 
-        // BAND 2: live sessions with nothing waiting. Quiet rows, so a skipped
-        // or heard session stays findable. Walked via `known` — already
-        // latestId DESC — so the band is recency-ordered like the one above it,
-        // never Dictionary.values hash order, which reshuffled between
-        // refreshes.
+        // BAND 2: sessions the store knows, with nothing waiting.
+        //
+        // Walked via `known`, already latestId DESC, so the band is
+        // recency-ordered like the one above it, never Dictionary.values hash
+        // order, which reshuffled between refreshes.
+        //
+        // **A process is not the entry ticket any more** (ruling 7, 30 Nov
+        // 2026). This band took only live sessions, so the row of an agent
+        // was built here while its process ran and in band 4 after it ended:
+        // two routes, two sets of inputs, and a restart of the Mac moved every
+        // row from one to the other. A session is drawn here when it has a
+        // process OR its lamp is on, and it is the same row either way.
+        // What is left for band 4 is what the store never saw, and the agents
+        // whose lamp is off.
         // Seeded from the DRAWN waiting rows, not the raw input: a
         // provider-owned id was filtered out of band 1 above, and if it stayed
         // in `placed` band 5 would skip the real remote row as already placed —
@@ -410,7 +450,16 @@ public extension GridAssembler {
             .filter { !providerOwned.contains($0) })
         for stored in input.known
         where !placed.contains(stored.sessionId) && !providerOwned.contains(stored.sessionId) {
-            guard let live = input.liveById[stored.sessionId] else { continue }
+            let live = input.liveById[stored.sessionId]
+            let storedAt = Date(timeIntervalSince1970: Double(stored.createdAtMs) / 1000)
+            if live == nil {
+                // No process: only an agent whose lamp is on. The switch says
+                // so outright, or the agent spoke since the first day.
+                guard !input.switchedOff.contains(stored.sessionId),
+                      input.switchedOn.contains(stored.sessionId)
+                        || (input.lampSince.map { storedAt >= $0 } ?? false)
+                else { continue }
+            }
             // Ruled 12 Aug: headless is headless whether it is running or not.
             // Liveness used to hide these by accident — a cron job is gone
             // before anyone looks — but a LONG one is live and got a row, and
@@ -418,26 +467,37 @@ public extension GridAssembler {
             // rule across all four bands now, and it is the same fail-open
             // predicate the announcer uses.
             guard !input.isHeadless(stored.transcriptPath) else { continue }
-            placed.insert(stored.sessionId)
             let evidence = stored.transcriptPath.flatMap {
                 input.evidence($0, input.boundaries[stored.sessionId])
             }
+            // No process and no readable transcript is not an agent: there
+            // is nothing to read and nothing to start.
+            guard live != nil || evidence != nil else { continue }
+            placed.insert(stored.sessionId)
+            let harness = harness(of: stored.sessionId, transcriptPath: stored.transcriptPath)
             let storedLamp = GridAssembler.verdict(
                 for: evidence, sessionId: stored.sessionId, live: live,
                 boundary: input.boundaries[stored.sessionId],
-                pickedUp: input.switchedOn.contains(stored.sessionId),
-                isInFlight: input.isInFlight(stored.sessionId))
+                isInFlight: input.isInFlight(stored.sessionId),
+                harness: harness, livenessKnown: livenessKnown,
+                seenIdleAt: input.seenIdle[stored.sessionId])
+            if GridAssembler.sawTheTurnOver(
+                evidence: evidence, live: live, boundary: input.boundaries[stored.sessionId],
+                seenIdleAt: input.seenIdle[stored.sessionId]) {
+                sawIdle.append(stored.sessionId)
+            }
             rows.append(SessionRow(
                 id: stored.sessionId,
                 name: GridAssembler.tabDisplayName(for: stored, live: live),
                 aux: storedLamp.because ?? SessionRow.shortId(stored.sessionId),
-                lamp: storedLamp.lamp, detail: storedLamp.detail, harness: live.harness,
+                lamp: storedLamp.lamp,
+                detail: storedLamp.detail ?? GridAssembler.harnessNote(harness),
+                harness: harness,
                 // The band an answered session lands in: its turn is no
                 // longer waiting, but it was spoken and the card can read it.
                 hasRecordedTurn: input.recordedTurns.contains(stored.sessionId),
                 // The conversation's clock, then the hook's; never the file's.
-                lastActivity: evidence?.observedAt
-                    ?? Date(timeIntervalSince1970: Double(stored.createdAtMs) / 1000),
+                lastActivity: evidence?.observedAt ?? storedAt,
                 fault: GridAssembler.amber(verdict: storedLamp)))
         }
 
@@ -445,7 +505,10 @@ public extension GridAssembler {
         // by, so they close the live half of the grid.
         for live in input.liveById.values
         where !placed.contains(live.sessionId) && !providerOwned.contains(live.sessionId) {
-            let path = live.cwd.map {
+            // The scan's own path first: it is the file band 4 will read once
+            // the process has ended, and for Codex the derived path below is
+            // not a rollout at all.
+            let path = discoveredById[live.sessionId]?.transcriptPath ?? live.cwd.map {
                 TranscriptTitles.defaultPath(cwd: $0, sessionId: live.sessionId)
             }
             // A session with no stored events has no recorded transcript path,
@@ -458,29 +521,48 @@ public extension GridAssembler {
             let liveLamp = GridAssembler.verdict(
                 for: evidence, sessionId: live.sessionId, live: live,
                 boundary: input.boundaries[live.sessionId],
-                pickedUp: input.switchedOn.contains(live.sessionId),
-                isInFlight: input.isInFlight(live.sessionId))
+                isInFlight: input.isInFlight(live.sessionId),
+                seenIdleAt: input.seenIdle[live.sessionId])
+            if GridAssembler.sawTheTurnOver(
+                evidence: evidence, live: live, boundary: input.boundaries[live.sessionId],
+                seenIdleAt: input.seenIdle[live.sessionId]) {
+                sawIdle.append(live.sessionId)
+            }
+            // The same row band 4 draws for this transcript once its process
+            // has ended (ruling 7): the scan's title, and the conversation's
+            // clock before the process's.
+            let onDisk = discoveredById[live.sessionId]
             rows.append(SessionRow(
                 id: live.sessionId,
-                name: GridAssembler.tabDisplayName(live: live, callsign: nil),
+                name: onDisk.map {
+                    GridAssembler.tabDisplayName(
+                        discovered: $0.title ?? live.name, sessionId: live.sessionId,
+                        callsign: input.closedCallsigns[live.sessionId], cwd: $0.cwd)
+                } ?? GridAssembler.tabDisplayName(live: live, callsign: nil),
                 aux: liveLamp.because ?? SessionRow.shortId(live.sessionId),
-                lamp: liveLamp.lamp, detail: liveLamp.detail, harness: live.harness,
+                lamp: liveLamp.lamp,
+                detail: liveLamp.detail ?? GridAssembler.harnessNote(live.harness),
+                harness: live.harness,
                 hasRecordedTurn: input.recordedTurns.contains(live.sessionId),
-                // The conversation's clock, then the process start; never the file's.
-                lastActivity: evidence?.observedAt ?? live.startedAtDate,
+                // The conversation's clock, then the scan's, then the process
+                // start; never the file's.
+                lastActivity: evidence?.observedAt ?? onDisk?.lastActivityAt
+                    ?? live.startedAtDate,
                 fault: GridAssembler.amber(verdict: liveLamp)))
         }
 
-        // BAND 4: the sessions that are not awake (ruled 11 Aug). Everything
-        // above this line is enumerated from PROCESSES, which is why a machine
-        // restart used to empty the panel; everything below is enumerated from
-        // the transcripts on disk, which outlive the process.
+        // BAND 4: the transcripts on disk that no band above drew (ruled 11
+        // Aug). They have no process and the store either never saw them or
+        // holds them with the lamp off.
         //
         // Deliberately ADDITIVE rather than a replacement of the bands above.
-        // The live half already agrees with the store and with the announcer;
-        // rebuilding it from disk would give the same rows by a second route,
-        // and two routes to one answer is how they start disagreeing. Disk
-        // enumerates only the population the process list cannot: the dead.
+        // Those already agree with the store and with the announcer;
+        // rebuilding them from disk would give the same rows by a second
+        // route, and two routes to one answer is how they start disagreeing.
+        //
+        // The lamp comes from the transcript, by the same arbiter as every
+        // other row (ruling 7). It was `.unlit` for all of them until 30 Nov
+        // 2026, which is how a restart of the Mac greyed the panel.
         for found in input.discovered
         where !placed.contains(found.sessionId) && found.liveness != .live
               && !providerOwned.contains(found.sessionId) {
@@ -494,27 +576,40 @@ public extension GridAssembler {
                 .contains(where: { $0 != found.sessionId && placed.contains($0) }) {
                 continue
             }
+            // The transcript read now, as the bands above read it, so the
+            // row is the one they drew while the process lived. The scan's
+            // own reading stands in when the file cannot be read.
+            let evidence = input.evidence(found.transcriptPath, input.boundaries[found.sessionId])
+                ?? found.activity.map {
+                    SessionActivity.Evidence(activity: $0, observedAt: found.lastActivityAt,
+                                             modifiedAt: nil)
+                }
+            let foundLamp = GridAssembler.verdict(
+                for: evidence, sessionId: found.sessionId, live: nil,
+                boundary: input.boundaries[found.sessionId],
+                isInFlight: input.isInFlight(found.sessionId),
+                harness: found.harness, livenessKnown: livenessKnown,
+                seenIdleAt: input.seenIdle[found.sessionId])
             rows.append(SessionRow(
                 id: found.sessionId,
                 name: GridAssembler.tabDisplayName(
                     discovered: found.title, sessionId: found.sessionId,
                     callsign: input.closedCallsigns[found.sessionId], cwd: found.cwd),
-                // Same precedence as the live band above: a session that died
-                // mid-error says why, and otherwise the column carries the id.
-                // For a closed row that id is the whole point — it is the thing
-                // you would otherwise be grepping ~/.claude/projects for.
-                aux: found.activity?.shortReason ?? SessionRow.shortId(found.sessionId),
-                lamp: .unlit,
-                revivable: found.revivable,
+                // Same precedence as the bands above: a session that stopped
+                // on an error says why, and otherwise the column carries the id.
+                // The verdict's own words and no others: the scan's reading of
+                // the file is one of its witnesses, already weighed.
+                aux: foundLamp.because ?? SessionRow.shortId(found.sessionId),
+                lamp: foundLamp.lamp,
                 // The harness names itself in the hover when it is not the
                 // default one, matching this app's rule that explanatory text
                 // lives in a tooltip rather than inline. Codex used to get a
                 // whole second band for this line.
-                detail: found.activity?.fullReason
-                    ?? (found.harness == CodexAdapter().id ? "Codex session" : nil),
+                detail: foundLamp.detail ?? GridAssembler.harnessNote(found.harness),
                 harness: found.harness,
                 hasRecordedTurn: input.recordedTurns.contains(found.sessionId),
-                lastActivity: found.lastActivityAt))
+                lastActivity: evidence?.observedAt ?? found.lastActivityAt,
+                fault: GridAssembler.amber(verdict: foundLamp)))
         }
 
         // BAND 5: agents running somewhere else.
@@ -555,16 +650,6 @@ public extension GridAssembler {
                 aux: Self.remoteAux(bucket: bucket, request: request, silent: silent,
                                     id: agent.id),
                 lamp: Self.lamp(for: bucket),
-                // False because nothing archived reaches this band YET, not
-                // because remote agents cannot be revived. They can: crobot's
-                // own source says an archived task "stays listed, keeps its
-                // archived transcript, and can resume onto a fresh sandbox"
-                // (gateway/src/task-archive.ts:13), and `CrobotProvider.mine`
-                // filters `archived` out of the list entirely. When that filter
-                // lifts, this becomes a provider capability and never a
-                // constant — a declared capability nothing reads is worse than
-                // no capability (provider seam, rule 5).
-                revivable: false,
                 read: read,
                 detail: Self.remoteDetail(request: request, silent: silent, agent: agent),
                 harness: agent.provider,
@@ -583,24 +668,43 @@ public extension GridAssembler {
 
         // The user's own switch, applied last and to every band at once.
         //
+        // **The switch is the only thing that turns a lamp off** (ruling 7,
+        // 30 Nov 2026). Not the end of a process, and not age: both did until
+        // that day, through `.unlit` and through `SessionRow.openFor`.
+        //
         // Derived on every repaint rather than stored on the row, so a session
         // that starts waiting stops being filed the moment it does — see
         // `LampSwitch.isOff`, where that exception is the whole policy.
+        //
+        // An agent in neither switch file is on when it last spoke on or after
+        // the first day (`lampSince`), and off before it. That is what keeps
+        // every transcript of the last year from lighting up on the day age
+        // stopped turning lamps off: the lamps lit on that day were written to
+        // the on file, and the rest start off.
+        //
+        // "Waiting" is a turn that asks for the user: a row of band 1, or a
+        // remote row, wearing green. Not every green row, since a quiet agent
+        // is green too now and must stay off when the user filed it.
+        let asking = Set(input.waiting.map(\.sessionId))
+            .union(input.remote.agents.map(\.id))
         var clear: [String] = []
-        if !input.switchedOff.isEmpty {
-            for row in rows where row.lamp == .ready && input.switchedOff.contains(row.id) {
-                clear.append(row.id)
-            }
-            rows = rows.map { row in
-                // A dead session is in the list by liveness already; filing it
-                // as well would say the user switched off something that has no
-                // lamp to switch.
-                guard row.lamp != .unlit,
-                      LampSwitch.isOff(row.id, waiting: row.lamp == .ready,
+        rows = rows.map { row in
+            let waiting = row.lamp == .ready && asking.contains(row.id)
+            if input.switchedOff.contains(row.id) {
+                guard LampSwitch.isOff(row.id, waiting: waiting,
                                        switchedOff: input.switchedOff)
-                else { return row }
+                else { clear.append(row.id); return row }
                 return row.switchedOffCopy()
             }
+            // An owed turn from before the first day is off too: on 14 Sep
+            // 201 rows held one with no process, and they must not all turn
+            // green on the day the rule changes. A turn that arrives after
+            // the first day is newer than it, and is on by the same test.
+            guard !input.switchedOn.contains(row.id),
+                  let since = input.lampSince, let spoke = row.lastActivity,
+                  spoke < since
+            else { return row }
+            return row.switchedOffCopy()
         }
 
         // Last, and after every band has been appended: a session that is
@@ -608,6 +712,6 @@ public extension GridAssembler {
         // the recency order the bands above spent this whole function
         // establishing.
         return RowVerdict(rows: SessionRow.quietRowsLast(rows),
-                          clearSwitches: clear, harnessById: harnessById)
+                          clearSwitches: clear, harnessById: harnessById, sawIdle: sawIdle)
     }
 }

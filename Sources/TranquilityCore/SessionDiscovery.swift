@@ -341,6 +341,15 @@ public enum SessionDiscovery {
         private var held: (result: Result, at: Date)?
         func get() -> (result: Result, at: Date)? { lock.lock(); defer { lock.unlock() }; return held }
         func put(_ result: Result, at: Date) { lock.lock(); held = (result, at); lock.unlock() }
+        /// One background walk at a time, as `ScanCache` keeps for the scan.
+        private var walking = false
+        func beginWalk() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard !walking else { return false }
+            walking = true
+            return true
+        }
+        func endWalk() { lock.lock(); walking = false; lock.unlock() }
     }
     private static let archive = ArchiveHold()
 
@@ -371,6 +380,39 @@ public enum SessionDiscovery {
                            temporaryRoots: temporaryRoots)
         archive.put(scanned, at: now)
         return join(scanned, live: live)
+    }
+
+    /// The lit agents the 30-day scan does not hold, for a caller that must
+    /// not block (ruling 7, 30 Nov 2026).
+    ///
+    /// No lamp turns off by itself, so an agent whose lamp is on stays on the
+    /// grid however long ago it last spoke. The grid's scan covers 30 days,
+    /// and until that day an older agent had a row only while it had a
+    /// process: measured on the real grid, 3 of 21 lit rows would leave it
+    /// after a restart of the Mac. This reads them from the archive walk.
+    ///
+    /// `lit` is asked of every session in the walk, in memory. The walk
+    /// itself is what costs (the head of every log on disk), so it never runs
+    /// here: when there is none, or it has aged past `ttl`, one starts in the
+    /// background and the answer is what is already in hand. Empty until the
+    /// first walk lands, which is the same beat the 30-day scan has.
+    public static func archivedIfWalked(
+        where lit: (Session) -> Bool,
+        now: Date = Date(),
+        live: ClaudeAgentsReading = ClaudeAgentsCLI(),
+        ttl: TimeInterval = 600
+    ) -> [Session] {
+        let held = archive.get()
+        if held.map({ now.timeIntervalSince($0.at) >= ttl }) ?? true, archive.beginWalk() {
+            Task.detached(priority: .utility) {
+                _ = discoverArchive(ttl: 0)
+                archive.endWalk()
+            }
+        }
+        guard let held else { return [] }
+        var some = Result()
+        some.sessions = held.result.sessions.filter(lit)
+        return some.sessions.isEmpty ? [] : join(some, live: live).sessions
     }
 
     /// One session from the last archive walk, with its liveness joined now.
@@ -649,15 +691,41 @@ public enum SessionDiscovery {
     /// The same question asked of a transcript on disk, for callers that hold a
     /// path rather than a parsed head — the announcer, in particular.
     ///
-    /// Memoised without expiry, because a session's entrypoint is fixed the
-    /// moment it starts: it cannot become interactive later. One 64KB read per
-    /// session for the life of the process.
+    /// Memoised without expiry once the file has named its entrypoint,
+    /// because that is fixed the moment a session starts: it cannot become
+    /// interactive later. One 64KB read per session for the life of the
+    /// process.
+    ///
+    /// **An answer the file has not given yet is not kept.** Found on the
+    /// first live run of ruling 7, 1 Dec 2026: a `claude -p` run started by
+    /// an agent got a green row, and Go to Agent said its conversation file
+    /// was missing. The hook for its prompt arrived before Claude Code wrote
+    /// the first line that names the entrypoint. The read found none, the
+    /// fail-open "yours" was memoised for the life of the app, and every
+    /// later ask repeated it. Until that day a finished run had no process,
+    /// which hid the row by accident. Now only this answer keeps it out.
+    ///
+    /// So "no entrypoint yet" is remembered with the size of the file, and
+    /// asked again when the file has grown. A file that fills the widened
+    /// window without naming one never will, and that answer is kept.
     public static func isHeadless(transcriptPath: String?) -> Bool {
         guard let transcriptPath else { return false }
         if let known = origins.get(transcriptPath) { return known }
-        let verdict = isHeadless(classifiableHead(of: transcriptPath).flatMap { entrypoint(head: $0) })
-        origins.put(transcriptPath, verdict)
-        return verdict
+        let size = (try? FileManager.default.attributesOfItem(atPath: transcriptPath)[.size]
+            as? NSNumber)?.int64Value
+        if let size, origins.unnamed(transcriptPath) == size { return false }
+        let entry = classifiableHead(of: transcriptPath).flatMap { entrypoint(head: $0) }
+        if let entry {
+            let verdict = isHeadless(entry)
+            origins.put(transcriptPath, verdict)
+            return verdict
+        }
+        if let size, size >= Int64(headBytesEscalated) {
+            origins.put(transcriptPath, false)
+        } else if let size {
+            origins.noteUnnamed(transcriptPath, size: size)
+        }
+        return false
     }
 
     private final class OriginCache: @unchecked Sendable {
@@ -667,7 +735,15 @@ public enum SessionDiscovery {
             lock.lock(); defer { lock.unlock() }; return known[path]
         }
         func put(_ path: String, _ headless: Bool) {
-            lock.lock(); known[path] = headless; lock.unlock()
+            lock.lock(); known[path] = headless; pending[path] = nil; lock.unlock()
+        }
+        /// The size of a file that had named no entrypoint when last read.
+        private var pending: [String: Int64] = [:]
+        func unnamed(_ path: String) -> Int64? {
+            lock.lock(); defer { lock.unlock() }; return pending[path]
+        }
+        func noteUnnamed(_ path: String, size: Int64) {
+            lock.lock(); pending[path] = size; lock.unlock()
         }
     }
     private static let origins = OriginCache()

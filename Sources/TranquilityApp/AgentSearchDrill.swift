@@ -5,7 +5,7 @@ import TranquilityCore
 /// query completions. This runs before the application delegate exists, so it
 /// cannot take the microphone or hotkey.
 @MainActor
-enum PastAgentsSearchDrill {
+enum AgentSearchDrill {
     private actor Queries {
         var pending: [String: CheckedContinuation<[SessionKeywordIndex.Match], Error>] = [:]
         func search(_ query: String) async throws -> [SessionKeywordIndex.Match] {
@@ -45,17 +45,17 @@ enum PastAgentsSearchDrill {
     static func run() async -> Bool {
         var checks: [(String, Bool)] = []
         func check(_ name: String, _ value: Bool) { checks.append((name, value)) }
-        func item(_ id: String, _ name: String, folder: String? = nil) -> PastAgentsList.Item {
-            .init(row: SessionRow(id: id, name: name, aux: id, lamp: .unlit, revivable: true),
-                  revivable: true, haystack: name, folder: folder)
+        func item(_ id: String, _ name: String, folder: String? = nil) -> AgentSearchList.Item {
+            .init(row: SessionRow(id: id, name: name, aux: id, lamp: .running, switchedOff: true),
+                  haystack: name, folder: folder)
         }
         // The drill picks an order, and the order is a stored preference of
         // the person whose machine this is. Put it back whatever happens.
-        let storedOrder = ProductDefaults.shared.string(forKey: PastAgentsList.orderKey)
+        let storedOrder = ProductDefaults.shared.string(forKey: AgentSearchList.orderKey)
         defer {
             if let storedOrder {
-                ProductDefaults.shared.set(storedOrder, forKey: PastAgentsList.orderKey)
-            } else { ProductDefaults.shared.removeObject(forKey: PastAgentsList.orderKey) }
+                ProductDefaults.shared.set(storedOrder, forKey: AgentSearchList.orderKey)
+            } else { ProductDefaults.shared.removeObject(forKey: AgentSearchList.orderKey) }
         }
 
         let items = [item("safari", "Safari compatibility and keyboard shortcuts", folder: "Kopi"),
@@ -65,7 +65,7 @@ enum PastAgentsSearchDrill {
         let outside = item("grid", "Onboarding checklist polish")
         let bulk = (0..<60).map { item("bulk-\($0)", "Bulk agent \($0)") }
 
-        let list = PastAgentsList(width: 520, height: 420)
+        let list = AgentSearchList(width: 520, height: 420)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.backgroundColor = NSColor(white: 0.09, alpha: 1)
@@ -82,7 +82,7 @@ enum PastAgentsSearchDrill {
         defer { window.orderOut(nil) }
 
         // The empty field at the panel's own width, where its hint is tightest.
-        let narrow = PastAgentsList(width: StatusHUD.gridWidth, height: 150)
+        let narrow = AgentSearchList(width: StatusHUD.gridWidth, height: 150)
         let narrowHolder = NSView(frame: NSRect(x: 0, y: 0, width: StatusHUD.gridWidth + 28, height: 166))
         narrowHolder.wantsLayer = true
         narrowHolder.layer?.backgroundColor = NSColor(white: 0.09, alpha: 1).cgColor
@@ -91,14 +91,14 @@ enum PastAgentsSearchDrill {
             narrow.leadingAnchor.constraint(equalTo: narrowHolder.leadingAnchor, constant: 14),
             narrow.topAnchor.constraint(equalTo: narrowHolder.topAnchor, constant: 8),
         ])
-        narrow.apply(items: items)
+        narrow.open(searchable: items)
         narrowHolder.layoutSubtreeIfNeeded()
         check("the empty field says that quotes match an exact phrase",
               narrow.hintForTesting.contains("\"exact phrase\""))
         check("the hint is drawn whole at the panel's width", narrow.hintFitsForTesting)
         snapshot(narrowHolder, named: "hint")
 
-        list.apply(items: items)
+        list.open(searchable: items)
         var opening = list.openingGeneration
         list.filterForTesting("loses focus")
         check("an opening with no search says so, and never Preparing",
@@ -136,7 +136,7 @@ enum PastAgentsSearchDrill {
             check("a second pass reads nothing", again.filesRead == 0 && again.messagesAdded == 0)
 
             list.installSearch({ query, order, every in
-                try index.search(query, order: order, excerpts: every ? .max : PastAgentsList.resultPage)
+                try index.search(query, order: order, excerpts: every ? .max : AgentSearchList.resultPage)
             }, opening: opening)
             list.setSearchable(items + [outside] + bulk, opening: opening)
             list.setOrderForTesting(.recent)
@@ -155,7 +155,7 @@ enum PastAgentsSearchDrill {
                   && list.excerptsForTesting.first?.contains("+1 more") == true
                   && list.excerptsForTesting.dropFirst().first?.hasPrefix("YOU") == true)
             check("result rows share one taller height",
-                  list.rowHeightsForTesting.allSatisfy { $0 == PastRowView.resultHeight })
+                  list.rowHeightsForTesting.allSatisfy { $0 == SearchRowView.resultHeight })
             check("a result keeps its folder chip",
                   list.chipsForTesting.contains { $0 == "KOPI" })
             check("every rendered row retains lamp action",
@@ -168,14 +168,14 @@ enum PastAgentsSearchDrill {
             check("relevant puts your own words first",
                   reordered && list.shownIDsForTesting.first == "safari"
                   && list.summary == "3 agents · best match first")
-            check("the chosen order is remembered", PastAgentsList.storedOrder == .relevant)
+            check("the chosen order is remembered", AgentSearchList.storedOrder == .relevant)
             snapshot(holder, named: "relevant")
 
             list.filterForTesting("bulkword")
             let paged = await until { list.searchPublications == 3 }
             window.layoutIfNeeded()
             check("a long answer draws one page and offers the rest",
-                  paged && list.shownIDsForTesting.count == PastAgentsList.resultPage
+                  paged && list.shownIDsForTesting.count == AgentSearchList.resultPage
                   && list.showAllTitleForTesting?.contains("60") == true
                   && list.summary.hasPrefix("50 of 60 agents"))
             list.showAllForTesting()
@@ -193,9 +193,8 @@ enum PastAgentsSearchDrill {
 
             list.filterForTesting("")
             window.layoutIfNeeded()
-            check("clearing restores the list, at its own height",
-                  list.shownIDsForTesting == ["safari", "audio"]
-                  && list.rowHeightsForTesting.allSatisfy { $0 == GridRowView.height }
+            check("clearing draws nothing, so the grid's rows show",
+                  list.shownIDsForTesting.isEmpty && !list.showsResults
                   && list.excerptsForTesting.isEmpty)
         } catch { check("index builds (\(error))", false) }
 
@@ -219,16 +218,17 @@ enum PastAgentsSearchDrill {
         list.filterForTesting("")
         await queries.finish("cleared", id: "audio")
         try? await Task.sleep(for: .milliseconds(30))
-        check("clearing restores complete list", list.shownIDsForTesting == ["safari", "audio"])
+        check("a late answer cannot draw after the field is cleared",
+              list.shownIDsForTesting.isEmpty && !list.showsResults)
 
         list.filterForTesting("closed")
         check("closed query starts", await until { await queries.has("closed") })
         list.cancelSearch()
-        list.apply(items: [items[0]])
+        list.open(searchable: [items[0]])
         list.installSearch({ query, order, _ in try index.search(query, order: order) }, opening: opening)
         await queries.finish("closed", id: "audio")
         try? await Task.sleep(for: .milliseconds(30))
-        check("old opening cannot change new list", list.shownIDsForTesting == ["safari"])
+        check("old opening cannot change new list", list.shownIDsForTesting.isEmpty)
         list.filterForTesting("audio")
         check("old opening cannot install its search on a new one",
               list.summary == "Search is not ready")
@@ -237,11 +237,12 @@ enum PastAgentsSearchDrill {
                            opening: opening)
         check("failure is explicit", await until { list.summary.contains("unavailable") })
         list.filterForTesting("")
-        check("clearing after failure restores browsing", list.shownIDsForTesting == ["safari"])
+        check("clearing after failure shows the grid's rows again",
+              list.shownIDsForTesting.isEmpty && !list.showsResults)
 
         window.layoutIfNeeded()
         for (name, passed) in checks { print("\(passed ? "PASS" : "FAIL") \(name)") }
-        print("Past Agents search UI: \(checks.filter { $0.1 }.count)/\(checks.count)")
+        print("Agent search UI: \(checks.filter { $0.1 }.count)/\(checks.count)")
         return checks.allSatisfy(\.1)
     }
 

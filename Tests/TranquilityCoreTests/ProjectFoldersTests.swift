@@ -114,78 +114,116 @@ final class ProjectFoldersTests: XCTestCase {
         XCTAssertEqual(b.folders.map(\.name), ["First", "Second", "Third"])
     }
 
-    // MARK: - Folders are pins when the grid is full (ruled 2 Oct 2026)
+    // MARK: - Folders come first in the one list (ruled 2 Oct 2026 as pins; ruling 6, 30 Nov 2026)
 
-    func testLooseRowsLeaveTheGridBeforeAnyFolderRow() {
+    // Ruling 6, 30 Nov 2026: loose rows left the grid when it was full. No
+    // row leaves now. The loose rows are last, so they are the ones below
+    // the fold.
+    func testLooseRowsSitBelowEveryFolderRowAndNoneLeaves() {
         let b = book([("A", ["a1", "a2"]), ("B", ["b1"])])
-        // Loose rows are the newest, so a recency cut would keep them.
+        // Loose rows are the newest, so a recency order would put them first.
         let rows = SessionRow.quietRowsLast([row("l1", .ready, at: 99), row("l2", .ready, at: 98),
                                              row("a1", .ready, at: 10), row("a2", .working, at: 9),
                                              row("b1", .ready, at: 8)])
-        let kept = ProjectLayout.gridRows(rows, capacity: 3, floor: 1, book: b).map(\.id)
-        XCTAssertEqual(Set(kept), ["a1", "a2", "b1"])
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: b).map(\.id),
+                       ["a1", "a2", "b1", "l1", "l2"])
     }
 
-    func testTheLowestFolderLosesItsWorkingRowsFirst() {
-        let b = book([("Top", ["t1", "t2"]), ("Low", ["g", "w"])])
-        let rows = SessionRow.quietRowsLast([row("t1", .ready, at: 1), row("t2", .working, at: 2),
-                                             row("g", .ready, at: 50), row("w", .working, at: 60)])
-        XCTAssertEqual(Set(ProjectLayout.gridRows(rows, capacity: 3, floor: 1, book: b).map(\.id)),
-                       ["t1", "t2", "g"], "the low folder's blue row goes first")
-        XCTAssertEqual(Set(ProjectLayout.gridRows(rows, capacity: 2, floor: 1, book: b).map(\.id)),
-                       ["t1", "t2"], "then its green one")
+    // Ruling 6, 30 Nov 2026: the lowest folder lost its rows first when slots
+    // ran out. Every row whose lamp is on is in the list however many there
+    // are: folders in the user's order, each in its own lamp order.
+    func testNoFolderLosesARowHoweverManyLampsAreOn() {
+        let top = (0..<20).map { "t\($0)" }, low = (0..<20).map { "w\($0)" }
+        let loose = (0..<20).map { "l\($0)" }
+        let b = book([("Top", top), ("Low", low)])
+        // Scrambled across the groups, and the low folder and the loose rows
+        // are the newest.
+        var input: [SessionRow] = []
+        for n in 0..<20 {
+            input.append(row(loose[n], n % 2 == 0 ? .ready : .working, at: 3_000 - Double(n)))
+            input.append(row(low[n], n % 2 == 0 ? .working : .fault, at: 2_000 - Double(n)))
+            input.append(row(top[n], n % 3 == 0 ? .running : .ready, at: 1_000 - Double(n)))
+        }
+        let rows = SessionRow.quietRowsLast(input)
+        let drawn = ProjectLayout.gridRows(rows, book: b).map(\.id)
+        XCTAssertEqual(drawn.count, 60, "sixty lamps on are sixty rows")
+        XCTAssertEqual(Set(drawn), Set(top + low + loose))
+        func lampOrder(_ ids: [String]) -> [String] { rows.map(\.id).filter { ids.contains($0) } }
+        XCTAssertEqual(drawn, lampOrder(top) + lampOrder(low) + lampOrder(loose),
+                       "the top folder, then the low one, then the loose rows, each in lamp order")
     }
 
-    func testPinningNeverShowsAnIdleRowOverALitOne() {
-        let b = book([("F", ["idle"])])
-        let rows = SessionRow.quietRowsLast([row("lit", .ready, at: 5), row("idle", .running)])
-        XCTAssertEqual(ProjectLayout.gridRows(rows, capacity: 1, floor: 1, book: b).map(\.id), ["lit"],
-                       "the grid is for lit lamps (18 Aug); a folder pins among them")
+    // Ruling 6, 30 Nov 2026: the grid was for lit lamps, and a folder pinned
+    // among them. It is for lamps that are on, and a folder never brings a
+    // row whose lamp is off in among them.
+    func testAFolderNeverPutsARowWhoseLampIsOffAmongTheLampsThatAreOn() {
+        let b = book([("F", ["filed", "on"])])
+        let rows = SessionRow.quietRowsLast([row("lit", .ready, at: 5), row("on", .working, at: 4),
+                                             row("filed", .ready, at: 9).switchedOffCopy()])
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: b).map(\.id), ["on", "lit"])
+        XCTAssertEqual(SessionRow.offRows(rows).map(\.id), ["filed"],
+                       "the filed row is in the one list, below the lamps that are on")
     }
 
-    func testWithNoFoldersMembershipIsExactlyAsBefore() {
+    func testWithNoFoldersTheRowsAreExactlyTheLampsThatAreOn() {
         let rows = SessionRow.quietRowsLast([row("a", .ready, at: 3), row("b", .working, at: 2),
-                                             row("c", .running), row("d", .unlit)])
-        XCTAssertEqual(ProjectLayout.gridRows(rows, capacity: 3, floor: 2, book: .empty).map(\.id),
-                       SessionRow.gridRows(rows, capacity: 3, floor: 2).map(\.id))
+                                             row("c", .running), row("d", .ready, at: 9).switchedOffCopy()])
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: .empty).map(\.id),
+                       SessionRow.onRows(rows).map(\.id))
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: .empty).map(\.id), ["a", "b", "c"])
     }
 
-    // MARK: - After a restart the grid is the most recent agents (11 Nov 2026)
+    // MARK: - After a restart nothing leaves the list (ruling 7, 30 Nov 2026)
 
-    func testAfterARestartTheNewestAgentsTakeTheSlotsNotTheTopFolder() {
-        // The measured case: nothing is running, the top folder holds agents
-        // from weeks ago, and this morning's agents are loose.
+    // Ruling 7, 30 Nov 2026: after a restart the newest agents took the slots
+    // and nothing quiet over seven days was drawn. No age takes a row out of
+    // the list, and a folder keeps its place whatever the age of its rows.
+    func testNoAgeTakesARowOutOfTheListAndAFolderKeepsItsPlace() {
+        // The measured case: the top folder holds agents from weeks ago, and
+        // this morning's agents are loose.
         let now = Date(timeIntervalSince1970: 100 * 86_400)
-        func dead(_ id: String, daysAgo: Double) -> SessionRow {
-            SessionRow(id: id, name: id, aux: "", lamp: .unlit,
+        func aged(_ id: String, daysAgo: Double) -> SessionRow {
+            SessionRow(id: id, name: id, aux: "", lamp: .ready,
                        lastActivity: now.addingTimeInterval(-daysAgo * 86_400))
         }
         let b = book([("Old", ["o1", "o2"])])
-        let rows = [dead("o1", daysAgo: 40), dead("o2", daysAgo: 3),
-                    dead("today", daysAgo: 0.1), dead("yesterday", daysAgo: 1),
-                    dead("lastMonth", daysAgo: 30)]
-        XCTAssertEqual(ProjectLayout.gridRows(rows, capacity: 8, floor: 8, book: b, now: now).map(\.id),
-                       ["today", "yesterday", "o2"],
-                       "newest first, a folder is no pin here, and nothing quiet over seven days")
-        XCTAssertEqual(ProjectLayout.gridRows(rows, capacity: 2, floor: 2, book: b, now: now).map(\.id),
-                       ["today", "yesterday"], "when slots are short the oldest loses, folder or not")
+        let rows = [aged("o1", daysAgo: 40), aged("o2", daysAgo: 3),
+                    aged("today", daysAgo: 0.1), aged("yesterday", daysAgo: 1),
+                    aged("lastMonth", daysAgo: 30)]
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: b).map(\.id),
+                       ["o1", "o2", "today", "yesterday", "lastMonth"],
+                       "every lamp that is on, the folder first, and forty days is no reason to leave")
+        // The same agents with their lamps off: newest first, and all five.
+        XCTAssertEqual(ProjectLayout.gridRows(rows.map { $0.switchedOffCopy() }, book: b).map(\.id), [])
+        XCTAssertEqual(SessionRow.offRows(rows.map { $0.switchedOffCopy() }).map(\.id),
+                       ["today", "yesterday", "o2", "lastMonth", "o1"],
+                       "the rows whose lamp is off stay flat (rule 8), and none is too old to list")
     }
 
-    func testARowThatCannotSayWhenKeepsItsSlotAfterTheDatedOnes() {
+    func testARowThatCannotSayWhenKeepsItsPlaceAfterTheDatedOnes() {
         let now = Date(timeIntervalSince1970: 100 * 86_400)
-        let rows = [row("unknown", .unlit),
-                    SessionRow(id: "dated", name: "dated", aux: "", lamp: .unlit,
+        let rows = [row("unknown", .running).switchedOffCopy(),
+                    SessionRow(id: "dated", name: "dated", aux: "", lamp: .running, switchedOff: true,
                                lastActivity: now.addingTimeInterval(-60))]
-        XCTAssertEqual(SessionRow.gridRows(rows, capacity: 8, floor: 8, now: now).map(\.id),
-                       ["dated", "unknown"])
+        XCTAssertEqual(SessionRow.offRows(rows).map(\.id), ["dated", "unknown"])
     }
 
-    func testFoldersStillPinAmongAgentsThatAreDoingSomething() {
-        let now = Date(timeIntervalSince1970: 100 * 86_400)
+    // Ruling 6, 30 Nov 2026: the folder's row took the one slot. The order is
+    // what remains of the pin: the folder's row first, the newer loose row
+    // below it, and both are in the list.
+    func testFoldersStillComeFirstAmongAgentsThatAreDoingSomething() {
         let b = book([("F", ["f"])])
         let rows = SessionRow.quietRowsLast([row("loose", .ready, at: 99), row("f", .ready, at: 1)])
-        XCTAssertEqual(ProjectLayout.gridRows(rows, capacity: 1, floor: 1, book: b, now: now).map(\.id),
-                       ["f"], "the 2 Oct ruling stands for lit rows")
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: b).map(\.id),
+                       ["f", "loose"], "the 2 Oct ruling stands as an order")
+    }
+
+    func testAContinuationIsOrderedWithItsOriginsFolder() {
+        let origin: (String) -> String = { $0 == "continued" ? "first" : $0 }
+        let b = book([("Mirai", ["first"])])
+        let rows = SessionRow.quietRowsLast([row("loose", .ready, at: 99), row("continued", .ready, at: 1)])
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: b, origin: origin).map(\.id),
+                       ["continued", "loose"])
     }
 
     // MARK: - Rule 4: collapsed is one lamp and a count
@@ -225,16 +263,18 @@ final class ProjectFoldersTests: XCTestCase {
 
     // MARK: - Rule 5: hide and wait
 
-    // 5 Oct 2026: a folder holding one dead agent sat at the top of the grid.
-    // Filler stays in its folder, but a folder of only dead agents goes below
-    // every folder with a live one, in the user's order among its kind. An
-    // idle folder keeps its place (rule 3).
-    func testAFolderOfOnlyDeadAgentsSortsLast() {
-        let b = book([("Catbot", ["dead"]), ("Idle", ["i"]), ("Kopi", ["k"]), ("Old", ["d2"])])
-        let rows = [row("dead", .unlit, at: 1), row("i", .running, at: 2),
-                    row("k", .ready, at: 3), row("d2", .unlit, at: 4)]
+    // Ruling 6, 30 Nov 2026: a folder of only dead agents sank below every
+    // folder with a live one (5 Oct 2026). No row is dead now, so no folder
+    // sinks: every folder keeps the place the user gave it (rule 3), whatever
+    // lamps its rows wear and whether they are on or off.
+    func testAFolderKeepsItsPlaceWhateverItsRowsLampsAre() {
+        let b = book([("Catbot", ["filed"]), ("Idle", ["i"]), ("Kopi", ["k"]), ("Old", ["f2"])])
+        let rows = [row("filed", .ready, at: 1).switchedOffCopy(), row("i", .running, at: 2),
+                    row("k", .ready, at: 3), row("f2", .fault, at: 4).switchedOffCopy()]
         XCTAssertEqual(shape(ProjectLayout.lines(rows, book: b)),
-                       ["[Idle]", "  i", "[Kopi]", "  k", "[Catbot]", "  dead", "[Old]", "  d2"])
+                       ["[Catbot]", "  filed", "[Idle]", "  i", "[Kopi]", "  k", "[Old]", "  f2"])
+        XCTAssertEqual(ProjectLayout.arrange(rows, book: b).folders.map(\.folder.name),
+                       ["Catbot", "Idle", "Kopi", "Old"])
     }
 
 
@@ -244,9 +284,16 @@ final class ProjectFoldersTests: XCTestCase {
         XCTAssertNotNil(b.folder(id: "kopi"))
     }
 
-    func testARevivedAgentLandsBackInItsFolder() {
+    // Ruling 6, 30 Nov 2026: this was a revived agent. There is no revive:
+    // an agent whose lamp turns on again lands back in its folder.
+    func testAnAgentWhoseLampTurnsOnAgainLandsBackInItsFolder() {
         let b = book([("Kopi", ["k"])])
-        XCTAssertEqual(shape(ProjectLayout.lines([row("k", .ready, at: 1)], book: b)), ["[Kopi]", "  k"])
+        let off = [row("k", .ready, at: 1).switchedOffCopy()]
+        XCTAssertEqual(shape(ProjectLayout.lines(ProjectLayout.gridRows(off, book: b), book: b)), [],
+                       "with its lamp off the folder has nothing among the lamps that are on")
+        let on = [row("k", .ready, at: 1)]
+        XCTAssertEqual(shape(ProjectLayout.lines(ProjectLayout.gridRows(on, book: b), book: b)),
+                       ["[Kopi]", "  k"])
     }
 
     func testMembershipFollowsAContinuationToItsOrigin() {

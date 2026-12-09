@@ -290,7 +290,7 @@ extension StatusHUD {
     ///   - `.result`, because `Failures.suppressed` was true for the whole
     ///     window, so a failure card here cannot be a real one.
     ///
-    /// A `.speaking`, `.settings` or `.pastAgents` face is left alone: those
+    /// A `.speaking`, `.settings` or `.searching` face is left alone: those
     /// admit what comes next, and a real announcement CAN take the stage
     /// mid-slate (the drill hold suspends ambient surfacing, not transitions).
     func handBackTheStage() {
@@ -299,7 +299,7 @@ extension StatusHUD {
         // to pull it off. Settings and Past Agents are opened deliberately and
         // are not the slate's to close.
         switch state {
-        case .speaking, .settings, .pastAgents: return
+        case .speaking, .settings, .searching: return
         default: break
         }
         Permissions.log("selftest: slate over with \(state.name) on stage, "
@@ -1109,7 +1109,7 @@ extension StatusHUD {
         // asked was whether it is enough on its own.
         showIdle(note: nil, rows: [.init(id: "hr", name: "hover row", aux: "a1", lamp: .ready)])
         panel?.contentView?.layoutSubtreeIfNeeded()
-        let row = waitingRows.arrangedSubviews.compactMap { $0 as? GridRowView }.first
+        let row = shownGridRowViews.first
         let rowResting = row?.nameLabel.textColor
         row?.setHovered(true)
         let rowHovered = row?.nameLabel.textColor
@@ -1714,7 +1714,10 @@ extension StatusHUD {
 
         // The collapsed strip. Three properties, and the third is the ruling.
         let mixed: [SessionRow] = [
-            .init(id: "a", name: "promotions copy", aux: "a8323d60", lamp: .ready),
+            .init(id: "a", name: "promotions copy", aux: "a8323d60", lamp: .ready,
+                  read: .unread),
+            // A quiet agent is green too (ruling 6) and is not counted.
+            .init(id: "q", name: "quiet agent", aux: "5d0c1a77", lamp: .ready),
             .init(id: "b", name: "syndit", aux: "9ca8815c", lamp: .running),
             .init(id: "c", name: "tranquility base", aux: "6bfb2087", lamp: .working),
             .init(id: "d", name: "kopi", aux: "0f2ea0d4", lamp: .running),
@@ -1742,8 +1745,9 @@ extension StatusHUD {
         // land before measuring — a drill that reads mid-animation measures
         // nothing, which is how the first version passed on a broken panel.
         settleAnimations()
-        // The pill counts unread greens only: five rows in, one is green,
-        // and the working, fault and idle rows do not count.
+        // The pill counts unread greens only: six rows in, one holds an
+        // unheard turn, and the quiet green, working, fault and idle rows do
+        // not count.
         let countsOnlyUnreadGreens = collapsedUnreadCount == 1
         panel?.contentView?.layoutSubtreeIfNeeded()
         panel?.displayIfNeeded()
@@ -2210,7 +2214,7 @@ extension StatusHUD {
         setCreditStanding(liveCredits); setOffline(liveOffline)
         let offersTheDoor = !waitingRows.isHidden
             && waitingRows.arrangedSubviews.contains { $0 is SplitPlacardRowView }
-            && !waitingRows.arrangedSubviews.contains { $0 is GridRowView }
+            && shownGridRowViews.isEmpty
         let wearsTheGridChrome = !gridFooter.isHidden
         // The Dock tile is there while the app runs (ruled 15 Sep 2026), so
         // the rule is one line and it is asserted on every paint below,
@@ -2222,7 +2226,7 @@ extension StatusHUD {
         showIdle(rows: [SessionRow(
             id: "drill", name: "an agent arrives", aux: "drill", lamp: .ready)])
         let roomTakenBack = face.grid && face.sessionRows.count == 1
-            && waitingRows.arrangedSubviews.contains { $0 is GridRowView }
+            && !shownGridRowViews.isEmpty
             && bodyLabel.alignment == .natural
         let tileFollowsTheArrival = dockRule()
         // The tile is not asserted across a hide() here: the first deploy
@@ -2250,22 +2254,20 @@ extension StatusHUD {
         quietRowsDrill()
         projectFoldersDrill()
         agentNamesDrill()
-        litLampsOnlyDrill()
+        oneListDrill()
         restartedAgentDrill()
-        closedRowsDrill()
+        rowTapDrill()
         rebootGridDrill()
         agentGridDrill()
         crobotFinishDrill()
         openCodeRowDrill()
-        lampSwitchDrill()
-        pickUpDrill()
         resumePromptDrill()
         readIntensityDrill()
         launchCardDrill()
         launchQuestionDrill()
         handsFreeFaultDrill()
         terminateDrill()
-        pastAgentsDrill()
+        searchOverGridDrill()
         placardClearsControlsDrill()
         launchSettingsDrill()
         dropTrayDrill()

@@ -23,15 +23,6 @@ public enum Lamp: Equatable, Sendable {
     /// Amber: stopped on something it cannot pass on its own — a usage
     /// limit, a dead API. Amber is the needs-you channel.
     case fault
-    /// No lamp at all: the session exited, or the liveness probe could not
-    /// say. Ruled 11 Aug — an agent does not stop existing when its process
-    /// ends, so it keeps its row; but nothing is running behind that lens,
-    /// so nothing lights it.
-    ///
-    /// Deliberately NOT a fifth colour. v1.1 ruled against a "we don't
-    /// know" hue and that stands: this is the ABSENCE of one, an empty
-    /// socket against `running`'s unlit-but-seated lamp.
-    case unlit
 
     /// Whether this lamp's row is ASKING the user for something — and so
     /// whether the read state is worth showing on it at all.
@@ -55,7 +46,7 @@ public enum Lamp: Equatable, Sendable {
     public var isLit: Bool {
         switch self {
         case .ready, .working, .fault: return true
-        case .running, .unlit: return false
+        case .running: return false
         }
     }
 }
@@ -111,23 +102,6 @@ public struct SessionRow: Equatable, Sendable {
     /// be the one row where this column says nothing useful.
     public let aux: String
     public let lamp: Lamp
-    /// Whether tapping this row brings the session back — `claude --resume`
-    /// in whatever directory `SessionDiscovery.landingDirectory` resolves:
-    /// its own when that survives, else the repository root above it, else
-    /// `~/Projects`. NOT "its own directory" any more (24 Aug): a closed
-    /// worktree used to retire its agent, and 95% of worktree sessions were
-    /// unrevivable for that reason alone.
-    ///
-    /// NOT simply "the lamp is unlit". It requires POSITIVE evidence the
-    /// process is gone, plus somewhere to land. A probe that
-    /// failed proves nothing, and resuming a session that is still running
-    /// leaves the original process alive and adds a second live entry
-    /// under the same id, which crashed the app twice (06 Aug 14:35, 07
-    /// Aug 17:39). So an unproven row shows unlit and offers nothing, and
-    /// the two failure directions are opposite ON PURPOSE: the display
-    /// fails toward showing you the work, the verb fails toward doing
-    /// nothing.
-    public let revivable: Bool
     /// Where this row sits in the read ladder.
     public let read: ReadState
     /// The user switched this session's lamp OFF (18 Aug). Its process is
@@ -274,7 +248,7 @@ public struct SessionRow: Equatable, Sendable {
     }
 
     public init(id: String, name: String, aux: String, lamp: Lamp,
-               revivable: Bool = false, read: ReadState = .none,
+               read: ReadState = .none,
                switchedOff: Bool = false, detail: String? = nil,
                harness: String? = nil, door: Door = .terminal,
                hasRecordedTurn: Bool = false,
@@ -284,7 +258,6 @@ public struct SessionRow: Equatable, Sendable {
         self.name = name
         self.aux = aux
         self.lamp = lamp
-        self.revivable = revivable
         self.read = read
         self.lastActivity = lastActivity
         self.switchedOff = switchedOff
@@ -303,10 +276,23 @@ public struct SessionRow: Equatable, Sendable {
     /// hands the row its real state again, because this copy is derived
     /// on every repaint and never stored.
     public func switchedOffCopy() -> SessionRow {
+        // `lastActivity` is carried: the rows whose lamp is off order by
+        // it. It was dropped here until 30 Nov 2026, so a filed row had no
+        // date and sat wherever its band happened to enumerate it.
         SessionRow(id: id, name: name, aux: aux, lamp: .running,
-                   revivable: revivable, read: read, switchedOff: true,
+                   read: read, switchedOff: true,
                    detail: detail, harness: harness, door: door,
-                   hasRecordedTurn: hasRecordedTurn, fault: fault)
+                   hasRecordedTurn: hasRecordedTurn, lastActivity: lastActivity,
+                   fault: fault)
+    }
+
+    /// The same row with another word in its right-hand column. The rows
+    /// whose lamp is off say when they last spoke there.
+    public func withAux(_ aux: String) -> SessionRow {
+        SessionRow(id: id, name: name, aux: aux, lamp: lamp, read: read,
+                   switchedOff: switchedOff, detail: detail, harness: harness,
+                   door: door, hasRecordedTurn: hasRecordedTurn,
+                   lastActivity: lastActivity, fault: fault)
     }
 
     /// What the pointer gets when it rests on a row: the full name, and
@@ -384,13 +370,10 @@ public struct SessionRow: Equatable, Sendable {
         case openShell(String, directory: String)
         /// A remote agent whose screen lives in a named tmux pane of ours.
         case attachPane(String)
-        /// Proven gone, and its directory is still there: bring it back.
-        case revive
-        /// Unlit but unproven — the probe could not answer, or the
-        /// directory is gone. Doing nothing is the correct outcome, NOT
-        /// falling through to announce: a `--resume` against a session
-        /// that is actually alive puts two processes under one id, and
-        /// that crashed the app twice.
+        /// A turn that a restart stopped (ruling 4, 17 Nov 2026): start the
+        /// process and continue the turn. One tap, the same as a reply.
+        case continueTurn
+        /// A remote row with no pane and no page: there is nowhere to go.
         case none
     }
 
@@ -408,7 +391,12 @@ public struct SessionRow: Equatable, Sendable {
         // stored session) could not show the question. Robert: "Amber goes
         // to agent. When you go to agent, it should work to answer the
         // question." It does now, so amber is one verb again.
-        case .fault: return goTo(row)
+        //
+        // ONE AMBER CONTINUES INSTEAD (ruling 4): a turn that stopped because
+        // its process ended. There is no prompt in a terminal to answer, so
+        // the tap does what a reply of "continue" does.
+        case .fault:
+            return row.fault?.kind == .agentRestarted ? .continueTurn : goTo(row)
         // Blue and quiet open the card when they have one (ruled 15 Sep,
         // reversing 24 Aug's "blue joined amber"). Robert, on the Past
         // Agents list where blue had kept the card: *"I actually like that
@@ -478,7 +466,6 @@ public struct SessionRow: Equatable, Sendable {
         // and for Go to Agent on the card, whatever the row's colour.
         case .ready:
             return row.hasRecordedTurn ? .announce : goTo(row)
-        case .unlit: return row.revivable ? .revive : .none
         }
     }
 
@@ -499,71 +486,34 @@ public struct SessionRow: Equatable, Sendable {
         }
     }
 
-    /// What a click on the LAMP does. The answer depends on WHICH FACE you
-    /// clicked it on, and that is the design rather than an inconsistency.
+    /// What a click on the LAMP does: it turns the lamp off, or on.
     ///
-    /// Ruled 18 Aug, correcting a first attempt that read the lamp as
-    /// power over the PROCESS and so made "off" mean kill. It does not.
-    /// Robert: *"clicking an ON lamp turns it off. Turns it to idle. It
-    /// does not kill the process… if I'm on the grid and I click the lamp,
-    /// the lamp turns off and it goes to past agents. If I'm on past
-    /// agents and I click the lamp and it's idle, it goes back into the
-    /// grid, takes the lamp colour whatever the state is."*
-    ///
-    /// So the lamp is the GRID'S MEMBERSHIP CONTROL, and it reads as one
-    /// sentence: on the grid it files a session away, in the list it
-    /// brings one back. The single exception is a session whose process
-    /// has exited — you cannot flip a terminated process on, so a dead
-    /// lamp means resurrect on either face: *"you can't just flip the lamp
-    /// on, you got to resurrect it. So a one-click revives the session."*
-    public enum LampFace: Equatable, Sendable {
-        /// The panel's grid — the sessions that are ON.
-        case grid
-        /// Past Agents — the ones that are off, and the ones that are gone.
-        case list
-    }
-
+    /// Ruled 18 Aug: *"clicking an ON lamp turns it off. Turns it to idle. It
+    /// does not kill the process."* Ruled 30 Nov 2026 (ruling 6): "all we
+    /// keep basically is like lamp on, lamp off." There were two faces and a
+    /// third verb, revive, until that day. There is one list now, and a row
+    /// never shows whether a process exists, so the lamp reads one fact.
     public enum LampAction: Equatable, Sendable {
-        /// Alive, on the grid: turn it off. Idle, filed, drawn by the list.
-        /// The process is untouched.
+        /// The lamp is on: turn it off. The process is untouched.
         case turnOff
-        /// Alive, in the list: turn it on. Back to the grid, wearing
-        /// whatever state it is actually in.
+        /// The lamp is off: turn it on. The row wears its real state again.
         case turnOn
-        /// The process has exited. `claude --resume`, one click, either
-        /// face.
-        case revive
     }
 
-    public static func lampAction(for row: SessionRow, on face: LampFace) -> LampAction {
-        switch row.lamp {
-        // Deliberately not gated on `revivable`. `revive()` re-probes at
-        // ttl 0 and refuses safely with a reason, so the guard lives where
-        // it works; a switch that silently does nothing was the bug this
-        // replaced.
-        case .unlit: return .revive
-        case .ready, .working, .running, .fault:
-            return face == .grid ? .turnOff : .turnOn
-        }
+    public static func lampAction(for row: SessionRow) -> LampAction {
+        row.switchedOff ? .turnOn : .turnOff
     }
 
-    /// Is there a process behind this row — the question END SESSION and
-    /// GO TO AGENT both have to answer.
+    /// Can this row be opened at all: the question GO TO AGENT has to answer.
     ///
-    /// Asked through `action(for:)` rather than off the lamp, so the menu
-    /// and the left-click can never drift into disagreeing about which
-    /// rows are alive. That drift is not hypothetical: offering to kill a
-    /// process we cannot see is a control that can only lie, and the menu
-    /// used to test `== .announce` — which stopped meaning "live" the
-    /// moment amber got its own verb.
-    public static func isLive(_ row: SessionRow) -> Bool {
-        switch action(for: row) {
-        // `openPage` is live for the same reason `goToAgent` is: it is the
-        // same verb through a different door, and an agent you can open is an
-        // agent that exists. Listing it here rather than defaulting, because a
-        // default is what let the menu and the left-click drift apart before.
-        case .announce, .goToAgent, .openPage, .openShell, .attachPane: return true
-        case .revive, .none: return false
+    /// It asked "is there a process behind this row" until 30 Nov 2026. A row
+    /// never shows that now (ruling 6), and every local agent can be opened,
+    /// because the act starts its process. Only a remote row with no pane
+    /// and no page has nowhere to go.
+    public static func hasDoor(_ row: SessionRow) -> Bool {
+        switch row.door {
+        case .none: return false
+        case .terminal, .page, .shell, .pane: return true
         }
     }
 
@@ -604,7 +554,7 @@ public struct SessionRow: Equatable, Sendable {
             // what makes `gridRowsShown` able to exclude filed rows by a
             // count instead of a predicate." That constraint is gone.
             // `gridRows` and `shownCount` both filter on `!switchedOff`
-            // now, and `StatusHUD.pastAgents` is a set difference rather
+            // now, and `StatusHUD.searching` is a set difference rather
             // than a `dropFirst` — the same migration from length to
             // predicate its own comment records. Nothing downstream reads a
             // prefix of this array any more, so the only thing the old rank
@@ -625,7 +575,6 @@ public struct SessionRow: Equatable, Sendable {
             case .ready, .fault: return 0
             case .working: return 1
             case .running: return 2
-            case .unlit: return 4
             }
         }
         // **Each lit band orders by recency** (#454), newest turn first.
@@ -657,7 +606,7 @@ public struct SessionRow: Equatable, Sendable {
                 }
             }.map(\.element)
         }
-        return (0...4).flatMap { rank -> [SessionRow] in
+        return (0...3).flatMap { rank -> [SessionRow] in
             let inBand = rows.filter { band($0) == rank }
             return rank <= 1 ? byRecency(inBand) : inBand
         }
@@ -676,6 +625,26 @@ public struct SessionRow: Equatable, Sendable {
     /// The id is the session's own prefix; a fixture or remote row may carry
     /// an id-shaped value under another key, so eight hex digits count too.
     /// A reason is words ("working", "needs you"), never eight hex digits.
+    /// Whether the lamp is drawn as a ring rather than a filled dot.
+    ///
+    /// The fill says "something here is unheard". Green is filled only while
+    /// a turn is unread. Since 30 Nov 2026 (ruling 6) a quiet agent wears
+    /// green too, with no waiting turn (`read == .none`), and it asks
+    /// nothing, so its lamp is a ring from the start. Found on the first
+    /// live run, 1 Dec 2026: the test was `read == .opened`, a quiet row
+    /// stayed filled after the user heard its card, and nothing could ever
+    /// hollow it.
+    ///
+    /// Amber keeps the earlier test. An amber row with no stored turn still
+    /// asks (a stopped turn, a blocked dialog), so only an opened one hollows.
+    public var hollowLamp: Bool {
+        switch lamp {
+        case .ready: return read != .unread
+        case .fault: return read == .opened
+        case .working, .running: return false
+        }
+    }
+
     public var auxIsId: Bool {
         aux == Self.shortId(id) || (aux.count == 8 && aux.allSatisfy(\.isHexDigit))
     }
@@ -687,90 +656,43 @@ public struct SessionRow: Equatable, Sendable {
         return fallback
     }
 
-    // MARK: - The grid's own membership (StatusHUD's gridRows/gridRowsShown,
-    // pure half — App-lane P6)
+    // MARK: - The one list (ruling 6, 30 Nov 2026)
 
-    /// Which rows the grid draws, in order — every LIT session, then
-    /// alive-but-quiet, then dead, prefixed to however many slots the
-    /// panel is worth. `capacity` and `floor` are plain counts computed
-    /// app-side from the screen (`StatusHUD.gridRowCapacity(screen:)`),
-    /// deliberately not asked for here: this function has no opinion about
-    /// AppKit, only about which rows win once told how many slots there are.
-    ///
-    /// Split from `shownCount` because that number is GEOMETRY — how tall
-    /// the panel is worth being, which is why it may exceed the rows that
-    /// exist and why the floor holds on a quiet machine. Folding
-    /// membership into it collapsed the floor and shipped a regression
-    /// earlier the same evening (18 Aug).
-    public static func gridRows(_ rows: [SessionRow], capacity: Int, floor: Int,
-                                now: Date = Date()) -> [SessionRow] {
-        let eligible = rows.filter { !$0.switchedOff }
-        let lit = eligible.filter { $0.lamp.isLit }
-        let alive = eligible.filter { $0.lamp == .running }
-        let dead = stillOpen(eligible.filter { $0.lamp == .unlit }, now: now)
-        return Array((lit + alive + dead).prefix(shownCount(rows, capacity: capacity, floor: floor)))
+    /// The rows whose lamp is on, in the order given. The panel draws these
+    /// first.
+    public static func onRows(_ rows: [SessionRow]) -> [SessionRow] {
+        rows.filter { !$0.switchedOff }
     }
 
-    /// How long an agent with no process stays on the grid after its last
-    /// word. Seven days is this session's recommendation, built as the
-    /// default on 12 Nov 2026 and not yet ruled: change it here.
-    public static let openFor: TimeInterval = 7 * 24 * 60 * 60
-
-    /// The agents with no process that may still take a spare grid slot:
-    /// the ones that spoke within `openFor`, newest first.
-    ///
-    /// Ruled 11 Nov 2026, on the grid after a restart: "what you see in the
-    /// grid is actually not your most recent agents. It's whatever folders
-    /// are at the top with your dead agents that could have been from a
-    /// month ago." Measured the same day against the real machine: a restart
-    /// drew 8 rows aged 37 to 43 days and 0 of the 11 agents that had been
-    /// running. The cause was the order of this tier, which pinned folder
-    /// members first whatever their age (`ProjectLayout.gridRows`).
-    ///
-    /// So this tier orders by time and by nothing else. A folder is a pin
-    /// among agents that are doing something (2 Oct ruling, untouched: the
-    /// lit and alive tiers still pin). It is not a reason to draw an agent
-    /// from last month above one from this morning.
+    /// The rows whose lamp is off, newest first. The panel draws these below
+    /// the rows whose lamp is on, and the user reaches them by scrolling.
     ///
     /// A row that cannot say when it last spoke keeps its place after the
-    /// dated ones: "I don't know" is not "never", the same rule as the lit
-    /// bands.
-    public static func stillOpen(_ dead: [SessionRow], now: Date = Date()) -> [SessionRow] {
-        let dated = dead.enumerated()
-            .filter { $0.element.lastActivity.map { now.timeIntervalSince($0) <= openFor } ?? false }
-            .sorted { a, b in
-                let x = a.element.lastActivity!, y = b.element.lastActivity!
-                return x == y ? a.offset < b.offset : x > y
-            }.map(\.element)
-        return dated + dead.filter { $0.lastActivity == nil }
+    /// dated ones: "I don't know" is not "never".
+    public static func offRows(_ rows: [SessionRow]) -> [SessionRow] {
+        rows.filter(\.switchedOff).enumerated().sorted { a, b in
+            switch (a.element.lastActivity, b.element.lastActivity) {
+            case let (x?, y?): return x == y ? a.offset < b.offset : x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.offset < b.offset
+            }
+        }.map(\.element)
     }
 
-    /// How many row-slots the panel is worth: every LIT session, or the
-    /// floor, whichever is larger — clamped to capacity.
+    /// How many rows tall the list's window is. Geometry, not membership:
+    /// every row is in the list, and this says how much of it shows at once.
     ///
-    /// RE-RULED 18 Aug, reversing the entitlement half of `27a49fd` on
-    /// Robert's instruction and his screenshot: *"Why is there an idle
-    /// fucking lamp? A turned-off lamp? In the goddamn grid. The grid. Is
-    /// for lit. Fucking lamps. Idle lamps going past agents."* Row
-    /// `0f2ea0d4` was drawn on the grid with an unlit socket; the process
-    /// agreed it was idle.
+    /// Every row whose lamp is on shows without scrolling, up to what the
+    /// screen holds. When fewer than `floor` lamps are on, rows whose lamp is
+    /// off fill the window up to the floor, so a quiet panel still has a
+    /// window worth scrolling. The window is never taller than the list.
     ///
-    /// That earlier rule made ALIVENESS the entitlement, to stop live
-    /// sessions being sent to page two while slots stood empty. Its case
-    /// survives intact and is why the reversal is narrow: the sessions it
-    /// was protecting were working or blocked, and both are LIT, so they
-    /// still hold their rows. The only rows this takes back are the ones
-    /// that are alive with nothing in flight — which is precisely the
-    /// state the user's own switch produces, and it would be incoherent
-    /// for the panel to file a session away when he turns its lamp off
-    /// and keep it when it goes out by itself.
-    ///
-    /// So the grid is the instrument for NOW, in one sentence: it draws
-    /// lit lamps. Everything else — idle, switched off, exited — is the
-    /// list.
-    public static func shownCount(_ rows: [SessionRow], capacity: Int, floor: Int) -> Int {
-        let lit = rows.filter { $0.lamp.isLit && !$0.switchedOff }.count
-        return min(capacity, max(floor, lit))
+    /// The floor used to hold empty slots, and age decided which agent with
+    /// no process took one (`openFor`, 7 days). Ruling 7 removed the age.
+    public static func windowSlots(_ rows: [SessionRow], capacity: Int, floor: Int) -> Int {
+        let on = rows.filter { !$0.switchedOff }.count
+        return min(capacity, max(on, min(floor, rows.count)))
     }
 }
 
@@ -785,7 +707,6 @@ public extension Lamp {
         case .working: return "working"
         case .running: return "running"
         case .fault: return "fault"
-        case .unlit: return "unlit"
         }
     }
 }

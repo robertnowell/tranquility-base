@@ -38,7 +38,7 @@ extension AppDelegate {
                 let kept = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 // No dash: the house copy rule refuses one in anything a person
                 // reads, and the audit is right to. Two clauses, one full stop.
-                lastStatusLine = kept ? "That agent is gone. Your words are kept."
+                lastStatusLine = kept ? "Couldn't find that agent. Your words are kept."
                                       : "nothing to send"
                 Permissions.log(kept
                     ? "\(provider) send: \(text.count) chars had nowhere to go (session not known); kept in unsent-text.log"
@@ -201,6 +201,18 @@ extension AppDelegate {
                     Failures.report(.deliveryFailed, reason: "tab not found or target gone", card: card,
                                     session: sessionId)
                     hud.showResult(card, about: (sessionId: sessionId, pid: pid, label: label))
+                case .dispatchFailed(.couldNotStart(let why), _):
+                    // The agent had no process and the reply could not start
+                    // one. The reason is the card: a directory that is gone
+                    // and a launch that exited are different things to fix.
+                    Track.replyOutcome("could_not_start", stage: "confirm", agent: sessionId,
+                                       extra: ["detail": .prose(why)])
+                    Earcons.play(.needsYou, gate: earconGate())
+                    let card = "Couldn't start \(label): \(why). "
+                        + wordsKept(utteranceId: utteranceId)
+                    Failures.report(.deliveryFailed, reason: "could not start: \(why)", card: card,
+                                    session: sessionId)
+                    hud.showResult(card, about: (sessionId: sessionId, pid: pid, label: label))
                 case .dispatchFailed(let failure, _):
                     Track.replyOutcome("dispatch_failed", stage: "confirm", agent: sessionId,
                                        extra: ["failure": .token(failure.trackName),
@@ -258,6 +270,30 @@ extension AppDelegate {
         Track.record("turn_heard", ["agent_id": Track.hash(sessionId), "via": "dismiss"])
     }
 
+    /// The reply's door to the one start function. The coordinator calls it
+    /// when the agent a reply is for has no process.
+    ///
+    /// A function and not a closure written where the coordinator is made,
+    /// so the live drill sends a reply through the same door the app does
+    /// (3 Dec 2026: a drill with its own coordinator had no door at all, and
+    /// the reply was refused).
+    ///
+    /// Blocks for the length of the start; the coordinator calls it off the
+    /// main actor.
+    nonisolated func startForReply(_ id: String) -> AgentStart.ForReply {
+        // The moment a start begins, the panel says so: the same chip the
+        // tap shows. Without it the words leave and nothing changes until
+        // the agent is up.
+        let outcome = AgentStart.ensureRunningJoining(sessionId: id, unasked: true) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.hud.showReceipt(.sending(self.describe(session: id).label))
+            }
+        }
+        AgentStartRecord.record(outcome, via: .reply, sessionId: id)
+        return outcome.forReply
+    }
+
     /// Who the next reply would go to, resolved BEFORE the microphone opens.
     ///
     /// Every mic-opening path runs through this, for two reasons. First, the panel
@@ -272,6 +308,43 @@ extension AppDelegate {
     /// Called at mic-open and nowhere else. The send addresses what this
     /// returned; it never asks again. Re-deriving at send time is how the HTML
     /// button's reply reached the wrong session.
+    /// The process starts when the microphone opens (ruled 11 Nov 2026; the
+    /// fifth caller of the one start function, ruling 1).
+    ///
+    /// A start takes about 9 seconds (measured 30 Nov 2026: 8.7 s for one
+    /// Claude Code agent). A reply by voice takes about as long to speak, so
+    /// the process is usually up before the words are ready, and the reply
+    /// that follows finds it running. When it is not up yet, the reply joins
+    /// this start (`AgentStart.ensureRunningJoining`) and does not make a
+    /// second one.
+    ///
+    /// It shows nothing and says nothing: whether a process exists is not
+    /// the user's concern (ruling 7). A start that cannot happen is not
+    /// reported here either. The reply that follows asks again and owns the
+    /// card, so a refusal is said once, with the words kept.
+    ///
+    /// Off the main actor: the registry read and the start both block.
+    func startWhileYouSpeak(_ destination: ReplyDestination) {
+        guard case .session(let id) = destination else { return }
+        // A remote agent runs somewhere else. Nothing on this Mac to start.
+        guard agents?.snapshot.agent(id) == nil else { return }
+        Task.detached {
+            // The registry is read every tick and cached, and it already says
+            // most agents are running. Ask it before the start function,
+            // which walks the transcripts for a fresh answer.
+            if let live = ClaudeAgentsCLI().sessions(),
+               live.contains(where: { $0.sessionId == id }) { return }
+            let began = Date()
+            let outcome = AgentStart.ensureRunning(sessionId: id, unasked: true)
+            if case .running = outcome { return }
+            AgentStartRecord.record(outcome, via: .microphone, sessionId: id)
+            let ms = Int(Date().timeIntervalSince(began) * 1000)
+            Permissions.log("start: the microphone opened for \(id.prefix(8)): "
+                + "\(outcome.word) after \(ms)ms"
+                + (outcome.reason.map { ", \($0)" } ?? ""))
+        }
+    }
+
     func replyDestinationNow() -> ReplyDestination {
         ReplyRouting.destination(
             launch: pendingLaunch,

@@ -855,7 +855,9 @@ enum StateLegend {
     static let newAgentTitle = "New agent"
     /// The other half of the same row: not starting an agent, but bringing one
     /// back. Ruled 12 Aug.
-    static let pastAgentsTitle = "Past agents"
+    /// The door to the search field, beside NEW AGENT. It was "Past agents",
+    /// a second screen, until 30 Nov 2026 (ruling 6).
+    static let searchTitle = "Search"
     /// Manager mode's placard (19 Sep): the hands-free manager on the grid.
     static let managerOnTitle = "Hands-free"
     static let managerOffTitle = "Stop hands-free"
@@ -879,21 +881,12 @@ enum StateLegend {
     /// The grid placard while this Mac has no network. Chrome ink, no door.
     static let offlinePlacard = "Offline"
 
-    /// What a tap on a row that cannot be reopened says back.
-    ///
-    /// It used to say nothing at all. Robert tapped one nine times in two
-    /// minutes on 24 Aug and got silence; the handler had been logging the
-    /// reason to `app.log` since the day it was written, where nobody taps.
-    /// A refusal the user cannot see is indistinguishable from a dead button,
-    /// and the second-guess it invites — "is the panel wedged?" — costs more
-    /// than the sentence.
-    ///
-    /// It names BOTH causes because the row cannot tell them apart: `.none`
-    /// is `unlit && !revivable`, and `SessionRow` carries no liveness to say
-    /// which. Naming one would be a guess half the time, and the guess would
-    /// read as diagnosis. The log line still carries the full reason.
+    /// A tap on a row that has nowhere to go: a remote agent with no page and
+    /// no terminal. Said in the strip, because a control that does nothing in
+    /// silence reads as broken. Until 30 Nov 2026 this was the refusal for a
+    /// row with no process; every local agent can be opened now (ruling 6).
     static let cannotReopenNotice =
-        "\(Glyph.needsYou) No proof it stopped, or nowhere to land"
+        "\(Glyph.needsYou) This agent has no page or terminal to open"
 
     // MARK: - The device fault (ruled 08 Aug)
 
@@ -962,7 +955,7 @@ enum StateLegend {
     /// fresh agent is worth starting only if it opens holding the thing you
     /// were reading.
     static func orphanedArtifact(_ name: String, directory: String) -> String {
-        "The agent that made \(name) isn't running any more. "
+        "I can't find the agent that made \(name). "
         + "Start one in \(directory) that opens with it?"
     }
 
@@ -1087,7 +1080,7 @@ enum StateLegend {
         case .waiting(let what):
             if let what, !what.isEmpty { return "it's waiting on \(what)" }
             return "it's waiting on something in its tab"
-        case .targetGone: return "its tab is gone"
+        case .targetGone: return "its terminal could not be reached"
         case .floorHeld: return "someone is mid-keystroke in its input box"
         }
     }
@@ -1099,10 +1092,10 @@ enum StateLegend {
     /// known at that call site: the branch on `copied` (from
     /// `copyTranscriptToClipboard`) was identical logic, written twice.
     static func tabGoneRescueMessage(label: String?, copied: Bool) -> String {
-        let who = label.map { "\($0)'s tab" } ?? "That tab"
+        let who = label ?? "that agent"
         return copied
-            ? "\(who) is gone, copied your words to the clipboard."
-            : "\(who) is gone. Your words are kept in the log."
+            ? "Couldn't reach \(who). Copied your words to the clipboard."
+            : "Couldn't reach \(who). Your words are kept in the log."
     }
 }
 
@@ -1120,7 +1113,6 @@ extension Lamp {
         case .working: return StateLegend.Palette.working
         case .running: return StateLegend.Palette.socket
         case .fault: return StateLegend.Palette.fault
-        case .unlit: return .clear
         }
     }
 
@@ -1130,11 +1122,10 @@ extension Lamp {
         case .ready, .fault, .working: return nil
         case .running: return StateLegend.Palette.hairline
         // Fainter than the seated lamp's ring, and with nothing inside it.
-        case .unlit: return StateLegend.Palette.hairlineSoft
         }
     }
 
     /// A row whose session is gone reads at reduced ink. The lamp says
     /// "not running"; the type says "and not now".
-    var rowAlpha: CGFloat { self == .unlit ? 0.55 : 1 }
+    var rowAlpha: CGFloat { 1 }
 }

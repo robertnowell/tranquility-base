@@ -115,6 +115,29 @@ final class SessionDiscoveryTests: XCTestCase {
                        "a value a later Claude Code invents must not hide a session")
     }
 
+    /// The hook for a prompt can arrive before the file names its entrypoint.
+    /// That early "not headless" must not be kept: on 1 Dec 2026 it gave a
+    /// `claude -p` run a green row that no door could open.
+    func testAnAnswerTheFileHasNotGivenYetIsAskedAgain() throws {
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headless-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertFalse(SessionDiscovery.isHeadless(transcriptPath: file.path),
+                       "no file yet fails open")
+        try #"{"type":"queue-operation","operation":"enqueue"}"#.appending("\n")
+            .write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertFalse(SessionDiscovery.isHeadless(transcriptPath: file.path),
+                       "bookkeeping alone names nothing")
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(
+            (#"{"type":"user","entrypoint":"sdk-cli","cwd":"/tmp/robot"}"# + "\n").utf8))
+        try handle.close()
+        XCTAssertTrue(SessionDiscovery.isHeadless(transcriptPath: file.path),
+                      "the file grew and named itself")
+        XCTAssertTrue(SessionDiscovery.isHeadless(transcriptPath: file.path), "and it is kept")
+    }
+
     /// A transcript can open with bookkeeping that carries no entrypoint.
     func testEntrypointIsFoundPastLeadingBookkeeping() {
         let head = [

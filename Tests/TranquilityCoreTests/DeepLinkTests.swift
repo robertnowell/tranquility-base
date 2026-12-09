@@ -84,13 +84,18 @@ final class DeepLinkTests: XCTestCase {
             XCTAssertEqual(
                 DeepLink.discussDestination(rowAction: .goToAgent, lamp: .working, hasCompletedTurn: hasTurn),
                 hasTurn ? .conversationCard : .agentTerminal)
+            // A stopped turn is the one tap Discuss does not repeat (ruling 6,
+            // 30 Nov 2026): it reads the card, or opens the terminal.
             XCTAssertEqual(
-                DeepLink.discussDestination(rowAction: .revive, lamp: .unlit, hasCompletedTurn: hasTurn),
-                .revive)
-            XCTAssertEqual(
-                DeepLink.discussDestination(rowAction: RowActionNone.value, lamp: .unlit,
-                                            hasCompletedTurn: hasTurn),
-                .refused)
+                DeepLink.discussDestination(rowAction: .continueTurn, lamp: .fault, hasCompletedTurn: hasTurn),
+                hasTurn ? .conversationCard : .agentTerminal)
+            // A row with no door refuses, whatever lamp it wears.
+            for lamp: Lamp in [.ready, .working, .running, .fault] {
+                XCTAssertEqual(
+                    DeepLink.discussDestination(rowAction: RowActionNone.value, lamp: lamp,
+                                                hasCompletedTurn: hasTurn),
+                    .refused)
+            }
         }
     }
 
@@ -114,17 +119,56 @@ final class DeepLinkTests: XCTestCase {
     }
 
     /// The 9 Sep incident: a finished Codex agent, exited, directory still
-    /// there. Its row is unlit and revivable, so Discuss revives it. Under the
-    /// 7 Sep rule this opened a card with no way back to the agent.
-    func testDiscussRevivesAFinishedAgentWhoseProcessIsGone() {
+    /// there. Its row was unlit and revivable, so Discuss revived it.
+    ///
+    /// Ruling 7, 30 Nov 2026: that row keeps its green lamp with no process,
+    /// so Discuss reads its card as it does for any green row. The card's Go
+    /// to Agent and a reply both start the process, so the card has its way
+    /// back to the agent.
+    func testDiscussOnAFinishedAgentWhoseProcessIsGoneReadsItsCard() {
         let row = SessionRow(id: "01a08325-f673-7a93-b788-cd6ea74317f4",
                              name: "Run Paseo", aux: "01a08325",
-                             lamp: .unlit, revivable: true)
-        XCTAssertEqual(SessionRow.action(for: row), .revive)
+                             lamp: .ready, read: .opened, hasRecordedTurn: true)
+        XCTAssertEqual(SessionRow.action(for: row), .announce)
         XCTAssertEqual(
             DeepLink.discussDestination(rowAction: SessionRow.action(for: row), lamp: row.lamp,
                                         hasCompletedTurn: true),
-            .revive)
+            .conversationCard)
+        // The same agent with its lamp off is the same row to Discuss.
+        let off = row.switchedOffCopy()
+        XCTAssertEqual(
+            DeepLink.discussDestination(rowAction: SessionRow.action(for: off), lamp: off.lamp,
+                                        hasCompletedTurn: true),
+            .conversationCard)
+    }
+
+    /// Ruling 6, 30 Nov 2026: Discuss on a stopped-turn row never continues
+    /// it. The tap on that amber row continues the turn (ruling 4), and
+    /// Discuss is not the tap. It reads the card when there is a turn to
+    /// read, and opens the terminal when there is not.
+    func testDiscussOnAStoppedTurnNeverContinuesIt() {
+        let row = SessionRow(id: "2f418551-0000-4000-8000-000000000000",
+                             name: "stopped by the restart", aux: "stopped mid-turn",
+                             lamp: .fault, hasRecordedTurn: true,
+                             fault: SessionRow.Fault(kind: .agentRestarted, reason: "stopped mid-turn"))
+        XCTAssertEqual(SessionRow.action(for: row), .continueTurn)
+        XCTAssertEqual(
+            DeepLink.discussDestination(rowAction: SessionRow.action(for: row), lamp: row.lamp,
+                                        hasCompletedTurn: true),
+            .conversationCard)
+        XCTAssertEqual(
+            DeepLink.discussDestination(rowAction: SessionRow.action(for: row), lamp: row.lamp,
+                                        hasCompletedTurn: false),
+            .agentTerminal)
+        // An ordinary amber is unchanged: the terminal, turn or no turn.
+        let asking = SessionRow(id: "a", name: "a", aux: "needs input", lamp: .fault,
+                                hasRecordedTurn: true)
+        for hasTurn in [true, false] {
+            XCTAssertEqual(
+                DeepLink.discussDestination(rowAction: SessionRow.action(for: asking), lamp: asking.lamp,
+                                            hasCompletedTurn: hasTurn),
+                .agentTerminal)
+        }
     }
 
     /// No row at all keeps the 7 Sep fallback: a recorded turn is still a

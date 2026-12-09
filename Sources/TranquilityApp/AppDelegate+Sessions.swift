@@ -9,6 +9,13 @@ import TranquilityCore
 /// alongside `sendReply`, `newSession`, `goToSession`, `revive` and the
 /// rest of session management with no MARK of their own.
 
+/// What Go to Agent says when nothing on disk can open the agent. The card
+/// and the drill that waits for it read the one sentence from here, so a
+/// change of wording cannot leave the drill waiting for the old one.
+enum GoToRefusal {
+    static let missingFile = "Couldn't open that agent. Its conversation file is missing."
+}
+
 extension AppDelegate {
     // MARK: - Deep links
 
@@ -262,7 +269,7 @@ extension AppDelegate {
                                                       hasCompletedTurn: known != nil)
         let who = resolved?.prefix(8) ?? session?.prefix(8) ?? "-"
         Permissions.log("deeplink: discuss, \(who) row="
-            + (row.map { "\($0.lamp)" + ($0.revivable ? " revivable" : "") } ?? "none")
+            + (row.map { "\($0.lamp)" + ($0.switchedOff ? " off" : "") } ?? "none")
             + " turn=\(known != nil) -> \(destination)")
         var routed: [String: TrackValue] = ["to": Track.token(from: "\(destination)"),
                                             "has_row": .bool(row != nil)]
@@ -290,18 +297,10 @@ extension AppDelegate {
             // told us where it lives. Same intent, different door, decided by
             // the row rather than by anything here asking what it is.
             NSWorkspace.shared.open(url)
-        case .revive:
-            guard let row else { return }
-            // `revive` speaks the stored brief first and resumes behind it, so
-            // the card you would have got anyway appears, with the agent coming
-            // back under it. The panel is raised first: a row tap already has
-            // the grid on stage, a link click may not.
-            showPanel()
-            revive(row.id, name: row.name)
         case .refused:
             guard let row else { return }
-            // The grid's own refusal: unlit and unproven, or its directory is
-            // gone. Said on the panel rather than swallowed.
+            // The grid's own refusal: a remote row with no door. Said on the
+            // panel rather than swallowed.
             showPanel()
             hud.refuseRowTap(row.id)
         case .invitation:
@@ -1520,23 +1519,18 @@ extension AppDelegate {
     /// AGAIN here, on a fresh probe, at the moment of the act.
     ///
     /// Off-main because it drives Terminal through AppleScript.
-    /// The graveyard, built once and handed over whole.
-    ///
-    /// Every interactive session in the window, live ones included: the job is
-    /// "I don't know which tab that workstream is in", and a session you left
-    /// running in a tab you have lost is exactly as hard to find as a dead one.
-    /// The verb differs — a live row goes to its tab, a dead one comes back —
-    /// and the row already knows which it is.
+    /// Open the search field over the grid, and prepare what a search may
+    /// answer with. There is no second list: with no words in the field the
+    /// grid's own rows stay on screen (ruling 6, 30 Nov 2026).
     ///
     /// Off-main because the scan can walk the archive, then applied on the main
     /// actor in one shot.
-    func openPastAgents() {
+    func openSearch() {
         let warm = SessionDiscovery.hasScanned()
-        let rows = warm ? sessionRowsNow() : []
-        let initial = pastAgentItems(StatusHUD.pastAgents(rows))
-        hud.pastList?.archiveRead = warm
-        hud.showPastAgents(items: initial)
-        guard case .pastAgents = hud.state, let list = hud.pastList else { return }
+        let rows = sessionRowsNow()
+        hud.searchList?.archiveRead = warm
+        hud.showSearch(rows: rows, searchable: searchItems(rows))
+        guard case .searching = hud.state, let list = hud.searchList else { return }
         let opening = list.openingGeneration
         let index = pastAgentSearch
         // The search answers at once, from the index on disk. Nothing is
@@ -1546,12 +1540,12 @@ extension AppDelegate {
         list.installSearch({ query, order, everyExcerpt in
             // A family folds into one row, so a page of rows can need a few
             // more passages than it has rows.
-            let found = try index.search(query, order: order, limit: PastAgentsList.searchLimit,
-                                         excerpts: everyExcerpt ? .max : PastAgentsList.resultPage * 2)
+            let found = try index.search(query, order: order, limit: AgentSearchList.searchLimit,
+                                         excerpts: everyExcerpt ? .max : AgentSearchList.resultPage * 2)
             return SessionKeywordIndex.merge(found, order: order, owner: owners.owner)
         }, opening: opening)
         list.indexProgress(pastAgentIndexProgress)
-        if warm { Track.record("past_agents_opened", ["rows": .int(initial.count)]) }
+        Track.record("search_opened", ["rows": .int(rows.count)])
         refreshPastAgentIndex()
 
         pastAgentPreparation?.cancel()
@@ -1565,16 +1559,11 @@ extension AppDelegate {
             let archive = SessionDiscovery.discoverArchive().sessions
             let lineage = SessionLineage.current()
             guard !Task.isCancelled else { return }
-            let all: [PastAgentsList.Item]? = await MainActor.run {
-                guard let self, case .pastAgents = self.hud.state,
-                      self.hud.pastList.openingGeneration == opening else { return nil }
-                let rows = warm ? rows : self.sessionRowsNow()
-                if !warm {
-                    let items = self.pastAgentItems(StatusHUD.pastAgents(rows))
-                    self.hud.pastList.finishArchive(items: items, opening: opening)
-                    Track.record("past_agents_opened", ["rows": .int(items.count)])
-                }
-                return self.pastAgentItems(rows)
+            let all: [AgentSearchList.Item]? = await MainActor.run {
+                guard let self, case .searching = self.hud.state,
+                      self.hud.searchList.openingGeneration == opening else { return nil }
+                self.hud.searchList.archiveRead = true
+                return self.searchItems(warm ? rows : self.sessionRowsNow())
             }
             guard let all else { return }
             var owner: [String: String] = [:]
@@ -1597,8 +1586,8 @@ extension AppDelegate {
             owners.set(owner)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard let self, case .pastAgents = self.hud.state else { return }
-                self.hud.pastList.setSearchable(all + self.pastAgentItems(archived: older),
+                guard let self, case .searching = self.hud.state else { return }
+                self.hud.searchList.setSearchable(all + self.searchItems(archived: older),
                                                 opening: opening)
             }
         }
@@ -1623,8 +1612,8 @@ extension AppDelegate {
             Task { @MainActor in
                 guard let self, self.pastAgentIndexing != nil else { return }
                 self.pastAgentIndexProgress = (done, total)
-                if case .pastAgents = self.hud.state {
-                    self.hud.pastList.indexProgress((done, total))
+                if case .searching = self.hud.state {
+                    self.hud.searchList.indexProgress((done, total))
                 }
             }
         }
@@ -1647,7 +1636,7 @@ extension AppDelegate {
                 } else {
                     Permissions.log(pass.line)
                 }
-                if case .pastAgents = self.hud.state { self.hud.pastList.indexProgress(nil) }
+                if case .searching = self.hud.state { self.hud.searchList.indexProgress(nil) }
             }
         }
     }
@@ -1699,7 +1688,7 @@ extension AppDelegate {
 
     /// Use the grid's own partition and names. The archive and index never
     /// invent a competing set of row identities or navigation actions.
-    private func pastAgentItems(_ rows: [SessionRow]) -> [PastAgentsList.Item] {
+    private func searchItems(_ rows: [SessionRow]) -> [AgentSearchList.Item] {
         let scanned = SessionDiscovery.discoverIfScanned()?.sessions ?? []
         let byID = Dictionary(scanned.map { ($0.sessionId, $0) },
                               uniquingKeysWith: { first, _ in first })
@@ -1715,36 +1704,71 @@ extension AppDelegate {
             let when = moved.map { SessionActivity.lastMovedLabel($0, now: now) }
             let hover = [SessionRow.hoverText(for: row), SessionRow.shortId(row.id)]
                 .compactMap { $0 }.joined(separator: "\n")
-            return PastAgentsList.Item(row: row, revivable: row.revivable,
+            return AgentSearchList.Item(row: row,
                                        haystack: haystack, aux: when, tooltip: hover,
                                        folder: folder)
         }
     }
 
     /// Rows for agents older than the grid's thirty days, which only a search
-    /// can reach. Built the way the grid builds a row for a session that is
-    /// not awake, so an old agent looks and revives like any other dead one.
-    private func pastAgentItems(archived sessions: [SessionDiscovery.Session]) -> [PastAgentsList.Item] {
+    /// can reach. Each is a row whose lamp is off, built the way the grid
+    /// builds one, so an old agent looks and opens like any other.
+    private func searchItems(archived sessions: [SessionDiscovery.Session]) -> [AgentSearchList.Item] {
         let now = Date()
         let book = ProjectStore.shared.current
         return sessions.map { found in
+            // A recorded turn means there is a card to open. Asked of the
+            // store, because nothing else knows about an agent this old.
+            let spoke = ((try? store?.latestStop(for: found.sessionId)) ?? nil) != nil
             let row = SessionRow(
                 id: found.sessionId,
                 name: GridAssembler.tabDisplayName(discovered: found.title, sessionId: found.sessionId,
                                                    callsign: nil, cwd: found.cwd),
-                aux: found.activity?.shortReason ?? SessionRow.shortId(found.sessionId),
-                lamp: .unlit, revivable: found.revivable,
-                detail: found.activity?.fullReason
-                    ?? (found.harness == CodexAdapter().id ? "Codex session" : nil),
-                harness: found.harness, lastActivity: found.lastActivityAt)
+                aux: SessionRow.shortId(found.sessionId),
+                lamp: .running, switchedOff: true,
+                detail: GridAssembler.harnessNote(found.harness),
+                harness: found.harness, hasRecordedTurn: spoke,
+                lastActivity: found.lastActivityAt)
             let folder = book.folder(of: row.id, origin: SessionLineage.lastKnownOrigin)?.name
             let hover = [SessionRow.hoverText(for: row), SessionRow.shortId(row.id)]
                 .compactMap { $0 }.joined(separator: "\n")
-            return PastAgentsList.Item(
-                row: row, revivable: row.revivable,
+            return AgentSearchList.Item(
+                row: row,
                 haystack: [row.name, row.id, found.cwd ?? "", folder ?? ""].joined(separator: " "),
                 aux: SessionActivity.lastMovedLabel(found.lastActivityAt, now: now),
                 tooltip: hover, folder: folder)
+        }
+    }
+
+    /// A tap on a row whose turn a restart stopped (ruling 4, 17 Nov 2026:
+    /// "we want to make it easy for user to resume it"). The tap does what a
+    /// reply of "continue" does, through the same reply code: it starts the
+    /// agent's process and delivers the word.
+    ///
+    /// One stopped turn gets one "continue". Measured 2 Dec 2026 in the live
+    /// test: five taps in seven seconds on one row sent the word five times,
+    /// because the start took 27 s and the row stayed amber for 4 s after
+    /// the word arrived. A tap while the first is on its way, or just after
+    /// it arrived, shows the receipt and sends nothing.
+    func continueStoppedTurn(_ sessionId: String, name: String) {
+        guard ContinueTaps.shared.begin(sessionId, now: Date()) else {
+            Permissions.log("continue: \(sessionId.prefix(8)) tapped again; the first "
+                + "continue is on its way or has just arrived, nothing sent")
+            hud.showReceipt(.opening(name))
+            return
+        }
+        Track.record("turn_continued", ["agent_id": Track.hash(sessionId), "via": "tap"])
+        Permissions.log("continue: \(sessionId.prefix(8)) tapped, sending continue")
+        Task { @MainActor in
+            let outcome = await self.sendTyped("continue", to: sessionId)
+            // Queued counts: the word is held for the end of a turn that is
+            // running, and a second one would only queue behind it.
+            let arrived: Bool
+            switch outcome {
+            case .dispatched?, .queued?: arrived = true
+            default: arrived = false
+            }
+            ContinueTaps.shared.finished(sessionId, arrived: arrived, now: Date())
         }
     }
 
@@ -1939,9 +1963,8 @@ extension AppDelegate {
                 report("not_live", nil)
                 await MainActor.run { [weak self] in
                     self?.hud.finishGoToSession(reviveIfGone
-                        ? "That agent isn't running any more, and I can't find its history "
-                          + "to bring it back from."
-                        : "That agent came back, but I can't find its process to open. "
+                        ? GoToRefusal.missingFile
+                        : "Couldn't open that agent's terminal yet. "
                           + "Try again in a moment.", about: sessionId)
                 }
                 return
@@ -1997,7 +2020,7 @@ extension AppDelegate {
                 Permissions.log("goTo: \(sessionId.prefix(8)) is gone by the ledger's account")
                 report("gone", nil)
                 await MainActor.run { [weak self] in
-                    self?.hud.finishGoToSession("That agent isn't running any more.", about: sessionId)
+                    self?.hud.finishGoToSession("Couldn't open that agent. Try again in a moment.", about: sessionId)
                 }
                 return
             case .unhosted:
@@ -2020,8 +2043,8 @@ extension AppDelegate {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(manual, forType: .string)
                         }
-                        message = "That session was closed and couldn't be reopened here. "
-                            + "Copied the manual revival command to your clipboard. "
+                        message = "Couldn't start that agent here. "
+                            + "The command that starts it by hand is on your clipboard. "
                             + "Paste it in a terminal."
                     case .refused(let why):
                         Permissions.log("goTo: transfer refused \(sessionId.prefix(8)) — \(why)")
@@ -2161,7 +2184,7 @@ extension AppDelegate {
             }
             return
         }
-        await MainActor.run { self.hud.showReceipt(.reviving(name)) }
+        await MainActor.run { self.hud.showReceipt(.opening(name)) }
 
         var resumeId = SessionLineage.origin(of: sessionId)
         if let jobFull = job.sessionId, let cwd = job.cwd ?? live.cwd {
@@ -2239,7 +2262,7 @@ extension AppDelegate {
                 Permissions.log("recover: shell pid \(live.pid) would not exit; stopping here")
                 report("shell_would_not_exit", nil)
                 await MainActor.run {
-                    self.hud.showReceipt(.notRevived(
+                    self.hud.showReceipt(.notOpened(
                         "the old shell (pid \(live.pid)) would not exit; nothing else was changed"))
                 }
                 return
@@ -2258,432 +2281,206 @@ extension AppDelegate {
     /// says so instead of hopping.
     func revive(_ sessionId: String, name: String, thenGoTo: Bool = false) {
         Track.record("agent_revive_requested", ["agent_id": Track.hash(sessionId)])
-        // The door claims the id HERE, before discovery and the announce,
-        // not at `resumeTmux` where the guard's own claim begins. A second
-        // tap 3.6 s after the first (21 Sep) ran the whole flow again: its
-        // announce cancelled the first tap's brief mid-sentence, and its
-        // resume reached the guard only to be refused, which the card then
-        // rendered as "Couldn't reopen … paste the manual revival command"
-        // over a resume that landed three seconds later. A second tap is
-        // the same receipt the first one already showed, and nothing else.
-        guard ResumeGuard.beginIntent(sessionId) else {
-            Permissions.log("revive: \(sessionId.prefix(8)) tapped again while the first "
-                + "tap is still reopening it; nothing started, nothing announced")
-            hud.showReceipt(.reviving(name))
-            return
-        }
-        hud.showReceipt(.reviving(name))
+        hud.showReceipt(.opening(name))
+        let via: AgentStart.Via = thenGoTo ? .goToAgent : .tap
         Task.detached {
-            defer { ResumeGuard.endIntent(sessionId) }
-            // An agent older than the grid's thirty days is reached only by a
-            // Past Agents search, and only the archive walk knows it.
-            let fresh = SessionDiscovery.discover(ttl: 0).sessions
-                .first { $0.sessionId == sessionId }
-                ?? SessionDiscovery.archived(sessionId: sessionId)
-            // BRANCH ON THE HARNESS, never on absence.
+            // The one start function (ruled 14 Nov 2026). Everything that
+            // decides whether a process starts is in `AgentStart`: the
+            // reservation a second tap meets (21 Sep), the row's own harness
+            // (31 Aug), the launch record, the start itself and the wait for
+            // it to register. This door keeps only what it says.
             //
-            // This read `guard let fresh else { ...Codex... }`, which worked
-            // only while `discover()` returned Claude Code alone: a Codex id
-            // was missing from that list, and missing meant "try Codex". The
-            // 31 Aug unification put both harnesses in one list, so every
-            // Codex session is now FOUND, the guard stopped firing, and Codex
-            // revives fell through to the Claude Code path.
-            //
-            // That path launches the command and then waits for a NEW thread
-            // id to appear (`awaitCodexRegistration`), which is right for a
-            // fresh launch and impossible for a resume: the thread already
-            // exists, its lock file is already there, and only its mtime
-            // moves. So the pane came up correctly, Codex ran, and the panel
-            // said "started but hasn't come back yet" and handed over a manual
-            // command. Measured: the lock for 01a05338 is stamped 15:03,
-            // exactly the moment of the revive that reported failure.
-            //
-            // A nil that meant "not Claude Code" quietly became a nil that
-            // means "not found at all". Asking the row what harness it is
-            // cannot rot that way.
-            guard let fresh, fresh.harness == ClaudeCodeAdapter().id else {
-                // Codex, or a session no list knows: check Codex history
-                // before refusing outright. A genuinely different mechanism below,
-                // not a reimplementation: Codex attach goes through
-                // `attemptCodexResume`, never `SessionLauncher.resume`,
-                // because Codex's own single-writer lock is what answers
-                // "already live", not a probe run beforehand (the settled
-                // design, 2026-08-22-tb-codex-hand-started-adoption — the
-                // same branch `tbase revive` already has and already
-                // proved live).
-                let codexFound = fresh ?? SessionDiscovery.discover().sessions
-                    .filter { $0.harness == CodexAdapter().id }
-                    .first { $0.sessionId == sessionId }
-                guard let codexFound, codexFound.revivable, let cwd = codexFound.cwd else {
-                    Permissions.log("revive: refused \(sessionId.prefix(8)) — "
-                        + (codexFound == nil ? "no longer on disk"
-                           : "its directory is gone"))
-                    await MainActor.run { [weak self] in
-                        self?.hud.showReceipt(.notRevived(
-                            codexFound == nil ? "no longer on disk" : "its directory is gone"))
-                    }
-                    return
-                }
-                await MainActor.run { [weak self] in self?.announceNext(only: sessionId) }
-                let outcome = SessionLauncher.attemptCodexResume(
-                    sessionId: sessionId, directory: cwd)
-                if case .success(.attached) = outcome {
-                    Permissions.log("revive: attached codex \(sessionId.prefix(8))")
-                    // The same finish as Claude's branch, by the same call: the
-                    // card that says RESUMED needs the pid to grow its door.
-                    let pid = await self.confirmRevivedPid(sessionId: sessionId)
-                    if pid == nil {
-                        Permissions.log("revive: codex \(sessionId.prefix(8)) attached but "
-                            + "never showed up as a live process — the card keeps its "
-                            + "receipt and loses its door")
-                    }
-                    await MainActor.run { [weak self] in
-                        self?.hud.showReceipt(.revived(name))
-                        if thenGoTo, pid != nil { self?.goToSession(sessionId, reviveIfGone: false) }
-                    }
-                    return
-                }
-                // The pane came up and STOPPED on a screen only a person
-                // answers (the hooks-review consent, the update chooser). It
-                // is alive, it is ours, and it is not resumed. Until 11 Sep
-                // this was a `.failure`, which fell through to the adoption
-                // below: the process on the chooser was adopted as RESUMED,
-                // the next dictation was typed into the menu, and its Return
-                // chose "Update now". Show the pane and say what it asks;
-                // never adopt it.
-                if case .success(.stoppedOnPrompt(let says, let screen, let pane)) = outcome {
-                    Permissions.log("revive: codex \(sessionId.prefix(8)) is waiting on a "
-                        + "question, not resumed. Its screen says: " + screen)
-                    let opened = SessionLauncher.showPane(
-                        pane: pane,
-                        why: "the revive stopped on a question only a person answers")
-                    await MainActor.run { [weak self] in
-                        self?.hud.showResult(
-                            "\(name) is waiting for you. \(says)"
-                            + (opened ? " I opened its terminal."
-                                      : " I couldn't open its terminal; it is in tmux pane "
-                                        + pane.paneId + "."))
-                    }
-                    return
-                }
-                // Both remaining answers mean "already running", and BOTH of
-                // them used to end here in a receipt that told Robert to go
-                // find a terminal. He had already done the only thing that
-                // could have worked: the process was alive the whole time, TB
-                // had simply never recorded where. Adopt it. (31 Aug: pid
-                // 46356 running for thirteen minutes behind a "COULDN'T
-                // ATTACH", the record still naming yesterday's dead pid.)
-                if let pane = SessionLauncher.adoptRunningCodex(
-                    sessionId: sessionId, cwd: cwd) {
-                    Permissions.log("revive: adopted running codex "
-                                    + "\(sessionId.prefix(8)) at \(pane.paneId)")
-                    // Adoption has just written the ownership record, so this
-                    // finds the pid on its first look — but it is the same call
-                    // either way, because two ways to finish a revive is how
-                    // one of them ends up missing a door.
-                    let pid = await self.confirmRevivedPid(sessionId: sessionId)
-                    await MainActor.run { [weak self] in
-                        self?.hud.showReceipt(.revived(name))
-                        if thenGoTo, pid != nil { self?.goToSession(sessionId, reviveIfGone: false) }
-                    }
-                    return
-                }
-                switch outcome {
-                case .success(.alreadyLive):
-                    Permissions.log("revive: refused \(sessionId.prefix(8)) — already live elsewhere")
-                    await MainActor.run { [weak self] in
-                        self?.hud.showReceipt(.notRevived(
-                            "it's already running somewhere I don't control. End it in that terminal"))
-                    }
-                case .success(.exitedWithoutResuming(let lastScreen)):
-                    // The answer that used to be spelled "already running
-                    // somewhere I don't control". It sent Robert to hunt for
-                    // a terminal three times in three minutes on 1 Sep, for
-                    // three sub-agent threads that had never had one — while
-                    // Codex's actual reason sat on a pane nobody captured.
-                    // A card, not a chip: the reason is a sentence, and the
-                    // chip truncates at about thirty characters.
-                    let why = lastScreen.map { SessionLauncher.pointOfFailure(in: $0) }
-                    Permissions.log("revive: codex \(sessionId.prefix(8)) exited without "
-                        + "resuming — " + (why ?? "nothing on its screen to read"))
-                    await MainActor.run { [weak self] in
-                        self?.hud.showResult(why.map {
-                            "\(name) didn't come back. Codex said: \($0)"
-                        } ?? "\(name) didn't come back, and Codex exited without leaving "
-                            + "anything on screen to explain why.")
-                    }
-                case .failure(let error):
-                    Permissions.log("revive: failed codex \(sessionId.prefix(8)) — \(error.message)")
-                    Failures.report(.reviveFailed,
-                                    reason: "revive failed (codex): \(error.message)",
-                                    harness: "codex", session: sessionId)
-                    await MainActor.run { [weak self] in
-                        self?.hud.showReceipt(.notRevived("couldn't attach"))
-                    }
-                default:
-                    break
-                }
-                return
+            // The brief is announced the moment a start begins, not after it
+            // (ruled 18 Aug): a revived agent already has a brief, so there
+            // is nothing to wait for.
+            let outcome = AgentStart.ensureRunning(sessionId: sessionId, unasked: false) {
+                Task { @MainActor [weak self] in self?.announceNext(only: sessionId) }
             }
-            guard let command = fresh.reviveCommand else {
-                // One receipt per reason (18 Aug). `alreadyAwake` used to answer
-                // for all four, and it is only true for the first — so the
-                // panel's single word on a refusal was false in the three cases
-                // that are not "it came back on its own". That was survivable
-                // while REVIVE was a hover verb on a list; it is not, now that
-                // the lamp is the switch and this is what the switch says back.
-                let why = fresh.liveness
-                Permissions.log("revive: refused \(sessionId.prefix(8)) — liveness \(why.rawValue)")
-                await MainActor.run { [weak self] in
-                    switch why {
-                    case .live:
-                        self?.hud.showReceipt(.alreadyAwake)
-                    // `gone` with no revive command means the one other thing
-                    // `revivable` tests: the launch directory is no longer there,
-                    // so `--resume` would land nowhere.
-                    case .gone:
-                        self?.hud.showReceipt(.notRevived("its directory is gone"))
-                    case .unknown:
-                        self?.hud.showReceipt(.notRevived("can't tell if it's running"))
-                    }
-                }
-                return
+            AgentStartRecord.record(outcome, via: via, sessionId: sessionId)
+            await self.say(outcome, for: sessionId, name: name, thenGoTo: thenGoTo)
+        }
+    }
+
+    /// What the tap says back. One receipt or card per answer, and no answer
+    /// here starts or adopts anything.
+    func say(_ outcome: AgentStart.Outcome, for sessionId: String, name: String,
+                     thenGoTo: Bool) async {
+        let short = sessionId.prefix(8)
+        switch outcome {
+        case .joined:
+            // The other tap owns it and will report. A second tap is the
+            // receipt the first one already showed, and nothing else.
+            Permissions.log("revive: \(short) tapped again while the first tap is still "
+                + "reopening it; nothing started, nothing announced")
+            await MainActor.run { self.hud.showReceipt(.opening(name)) }
+
+        case .running:
+            Permissions.log("revive: \(short) already has a process; nothing started")
+            await MainActor.run {
+                if thenGoTo { self.goToSession(sessionId, reviveIfGone: false) }
             }
-            // Say what it was doing, the moment you ask for it back (ruled
-            // 18 Aug: "revive likewise should basically work the same — if
-            // you're reviving, it should reopen the agent message").
-            //
-            // Announced BEFORE the resume rather than after, and not waiting on
-            // it: unlike a launch, a revived session already has a brief, so
-            // there is nothing to synthesize and nothing to wait for. The same
-            // door a launch greeting uses, which means the same voice — this
-            // session's own, assigned long ago — and the same reply routing,
-            // under the same id, because `--resume` keeps it.
-            //
-            // A reply that beats the process back is not lost: dispatch checks
-            // readiness and says "can't take this yet, your words are kept."
-            await MainActor.run { [weak self] in self?.announceNext(only: sessionId) }
-            // The session's OWN harness, not the default one. `resume` and
-            // `manualRevival` both default to Claude Code, and a Codex session
-            // reviving through that default gets Claude Code's flag spelling
-            // with Codex's binary: `codex --dangerously-bypass-… --resume <id>`,
-            // which Codex rejects outright ("unexpected argument '--resume'
-            // found" — it is `codex resume <id>`, a subcommand). The pane then
-            // exits inside a second and the launch survival check reports it as
-            // "gone within a second", which is true and says nothing about why.
-            //
-            // Measured 26 Aug on f83191a4. The same default made the RESCUE
-            // wrong in the same breath: the command copied to the clipboard was
-            // the same unusable spelling, so the card said "copied the manual
-            // revival command" and handed over something that could not work
-            // for that agent. One default, two lies.
-            let launch = HarnessLaunch.forExistingSession(sessionId)
-            switch SessionLauncher.resume(sessionId: sessionId, directory: command.cwd,
-                                          launch: launch) {
-            case .success(let revivedPane):
-                // The receipt waits for the session to actually come back.
-                // It used to fire here, the instant `resume` returned — which
-                // means only that a command was issued and its pane did not
-                // die within a second. Measured 26 Aug: a revive said
-                // "✓ RESUMED" and the process it started sat five minutes
-                // without ever registering — no live row, no Go to Agent, no
-                // correction. "Revived" has to mean "confirmed live".
-                // The announce fired before this resume even started (see
-                // `attachLivePid`'s doc comment) — by the time `resume` has
-                // returned, the process has been up for however long the
-                // trust-prompt watch took, so `claude agents --json` should
-                // already know it. A few short retries, not a bare single
-                // shot, because that registration is still a separate
-                // process's own timing, not this call's.
-                // `agents` alone never carries a revived Codex session either
-                // (26 Aug) — attemptCodexResume already writes an ownership
-                // record on a successful attach, so liveNonRegistrySessions()
-                // has it from the first iteration, no retries needed for that
-                // harness, but the loop still costs nothing to share.
-                let registered = await self.confirmRevivedPid(sessionId: sessionId) != nil
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    if registered {
-                        self.hud.showReceipt(.revived(name))
-                        if thenGoTo { self.goToSession(sessionId, reviveIfGone: false) }
-                    } else {
-                        // It launched and it is not answering. Say so, and
-                        // hand over the line that does not need us — the same
-                        // rescue the failure branch offers, for the same
-                        // reason: this is the state where the app cannot help.
-                        // What the pane SAYS, not merely that it said nothing
-                        // to us. The 27 Aug lesson applied to the second path
-                        // that has it: a revive stuck on an update prompt, an
-                        // auth screen, or a resume-depth question is a pane
-                        // with the answer on it, and this branch used to log
-                        // only the absence — the shape that cost an afternoon
-                        // on the launch path.
-                        // Unconditional, for the same reason the launch path
-                        // is: `paneState` asked whether the harness's banner
-                        // was up, and for Claude Code that question always
-                        // answered yes — `settledBannerNeedle` is the word
-                        // "Claude", which every dialog it can stop on
-                        // contains. So `.stopped` was unreachable here too,
-                        // and a revive that landed on the Bypass Permissions
-                        // gate fell through to the clipboard branch below and
-                        // told the reader to paste a command, over a pane
-                        // that was one keypress from running.
-                        //
-                        // Registration already failed. That is the finding.
-                        // Show the pane and quote it, whatever is on it.
-                        //
-                        // And NAME the question when the adapter knows it,
-                        // and carry the pid, because a card that says "needs
-                        // you" with no door and no question is the card
-                        // Robert got three times on 21 Sep: "needs me what?"
-                        // The pid is on the pane's own tty; registration is
-                        // what failed, not the process. With it the card
-                        // grows GO TO AGENT, and `goToSession` accepts an
-                        // unregistered-but-alive pane for the same reason.
-                        let asked = SessionLauncher.paneQuestion(pane: revivedPane,
-                                                                 adapter: launch.adapter)
-                        let screen = asked.tail
-                        let pid = ProcessProbe.pid(onTty: revivedPane.paneTty,
-                                                   containing: sessionId)
-                        Permissions.log("revive: \(sessionId.prefix(8)) launched but never "
-                            + "registered (pid \(pid.map(String.init) ?? "unknown")). "
-                            + (asked.says.map { "It is on a question this app knows: \($0) " }
-                               ?? "")
-                            + "Opening a window. Its screen says: "
-                            + (screen.isEmpty ? "(nothing readable)" : screen))
-                        let opened = SessionLauncher.showPane(
-                            pane: revivedPane,
-                            why: "the revive never registered, and its screen is the only "
-                                + "thing that knows why")
-                        // The clipboard rescue survives, but as the FALLBACK
-                        // it always should have been: it is what you need when
-                        // no window could be opened, not the first thing a
-                        // reader is handed while a live pane sits there with
-                        // the answer on it.
-                        if !opened {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(
-                                SessionLauncher.manualRevival(
-                                    sessionId: sessionId, directory: command.cwd, launch: launch),
-                                forType: .string)
-                        }
-                        // The card states what was MEASURED and shows what
-                        // was seen. Not "is asking you a question": the
-                        // measurement is a live process that never started
-                        // and stopped redrawing, which is also what an auth
-                        // screen, an update prompt, or a hang looks like. A
-                        // recognised needle names the screen in the log; the
-                        // card carries the screen itself, which is true for
-                        // every harness and every dialog nobody has named
-                        // yet (ruled 21 Sep: "how is that gonna work for
-                        // every kind of question"). No pid means the process
-                        // is gone, which is the other card entirely.
-                        self.hud.showResult(
-                            (pid == nil
-                             ? "\(name) didn't start; its process is gone."
-                             : "\(name) is up but hasn't started. It's waiting on this:")
-                            + (screen.isEmpty ? "" : " " + screen)
-                            + (opened || pid == nil ? ""
-                               : " I couldn't open its terminal; the manual revival "
-                                 + "command is on your clipboard."),
-                            about: (sessionId: sessionId, pid: pid, label: name))
-                    }
+
+        case .unknown(let why):
+            Permissions.log("revive: \(short) not started, \(why)")
+            await MainActor.run { self.hud.showReceipt(.notOpened("couldn't check it, try again")) }
+
+        case .started(let how, let pane, let pid, let cwd):
+            Permissions.log("revive: \(short) \(how.rawValue)"
+                + (pid.map { ", live as pid \($0)" } ?? ", and it never registered"))
+            if let pid {
+                // "Revived" means confirmed live (26 Aug: a revive said
+                // RESUMED over a process that never registered). The pid is
+                // what grows GO TO AGENT on the card (31 Aug).
+                await MainActor.run {
+                    self.hud.attachLivePid(pid, sessionId: sessionId)
+                    self.hud.showReceipt(.opened(name))
+                    if thenGoTo { self.goToSession(sessionId, reviveIfGone: false) }
                 }
-            case .failure(let error) where error.duplicateResume:
-                // The other tap owns it and will report; see `beginIntent`
-                // above for why this is nearly unreachable now. Not a
-                // failure, not a clipboard.
-                Permissions.log("revive: \(sessionId.prefix(8)) — \(error.message)")
-                await MainActor.run { [weak self] in self?.hud.showReceipt(.reviving(name)) }
-            case .failure(let error) where !error.alreadyRunning.isEmpty:
-                // The guard's refusal is the OPPOSITE of a launch failure:
-                // the session is up, in a pane, one keypress from whatever
-                // it is waiting on. Until 21 Sep this took the branch below
-                // and told Robert to paste a command, twice, over pid 31293
-                // sitting on a dialog. The reader is sent to the session
-                // that exists, which is what the guard's own doc says the
-                // caller's job is, and the card carries the pid so GO TO
-                // AGENT is there for the next time.
-                let holders = error.alreadyRunning
-                let pane = ResumeGuard.routablePane(among: holders)
-                let asked = pane.map { SessionLauncher.paneQuestion(pane: $0, adapter: launch.adapter) }
-                    ?? (says: nil, tail: "")
-                let opened = pane.map {
-                    SessionLauncher.showPane(pane: $0, why: "a revive found it already running")
-                } ?? false
-                Permissions.log("revive: \(sessionId.prefix(8)) is already running as pid "
-                    + "\(holders[0].pid)"
-                    + (pane.map { " at \($0.paneTty)" } ?? ", in no pane this app can raise")
-                    + (asked.says.map { ". It is on a question: \($0)" } ?? "")
-                    + (asked.tail.isEmpty ? "" : ". Its screen says: \(asked.tail)"))
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
-                    self.hud.showResult(
-                        "\(name) is already running"
-                        + (asked.tail.isEmpty ? "." : " and its screen shows this: \(asked.tail)")
-                        + (pane == nil ? " I can't find its terminal to open." : ""),
-                        about: (sessionId: sessionId, pid: holders[0].pid, label: name))
+            } else if how == .resumed, let pane {
+                await self.sayNeverRegistered(sessionId: sessionId, name: name, pane: pane,
+                                              cwd: cwd, openItsTerminal: thenGoTo)
+            } else {
+                // Attached or adopted, and no pid to show for it: the card
+                // keeps its receipt and loses its door.
+                await MainActor.run { self.hud.showReceipt(.opened(name)) }
+            }
+
+        case .waitingOnQuestion(let says, let screen, let pane):
+            // Alive, ours, and not resumed. Show the pane and say what it
+            // asks; never adopt it (11 Sep: the next dictation chose "Update
+            // now" on Codex's update chooser).
+            Permissions.log("revive: \(short) is waiting on a question, not resumed. "
+                + "Its screen says: " + screen)
+            // Only Go to Agent opens a terminal (ruled 2 Dec 2026). Every
+            // other start says what the pane asks and leaves the door on
+            // the row.
+            let opened = thenGoTo && SessionLauncher.showPane(
+                pane: pane, why: "Go to Agent stopped on a question only a person answers")
+            await MainActor.run {
+                self.hud.showResult(
+                    "\(name) is waiting for you. \(says)"
+                    + (opened ? " I opened its terminal."
+                       : thenGoTo ? " I couldn't open its terminal; it is in tmux pane "
+                                    + pane.paneId + "."
+                       : " Go to Agent opens its terminal."))
+            }
+
+        case .heldBy(let holders, _):
+            // The opposite of a launch failure: the agent is up, in a pane,
+            // one keypress from whatever it waits on (21 Sep: pid 31293 on a
+            // dialog, and the card said to paste a command). Send the reader
+            // to the process that exists.
+            let adapter = HarnessLaunch.forExistingSession(sessionId).adapter
+            let pane = ResumeGuard.routablePane(among: holders)
+            let asked = pane.map { SessionLauncher.paneQuestion(pane: $0, adapter: adapter) }
+                ?? (says: nil, tail: "")
+            let opened = thenGoTo && (pane.map {
+                SessionLauncher.showPane(pane: $0, why: "Go to Agent found it already running")
+            } ?? false)
+            Permissions.log("revive: \(short) is already running"
+                + (holders.first.map { " as pid \($0.pid)" } ?? "")
+                + (pane.map { " at \($0.paneTty)" } ?? ", in no pane this app can raise")
+                + (asked.says.map { ". It is on a question: \($0)" } ?? "")
+                + (asked.tail.isEmpty ? "" : ". Its screen says: \(asked.tail)")
+                + (opened ? "" : ". No window was opened"))
+            await MainActor.run {
+                self.hud.showResult(
+                    "\(name) is already running"
+                    + (asked.tail.isEmpty ? "." : " and its screen shows this: \(asked.tail)")
+                    + (pane == nil && thenGoTo ? " I can't find its terminal to open." : ""),
+                    about: holders.first.map { (sessionId: sessionId, pid: $0.pid, label: name) })
+            }
+
+        case .refused(let refusal, let cwd):
+            switch refusal {
+            case .notOnDisk, .directoryGone:
+                let why = refusal == .notOnDisk ? "its conversation file is missing" : "its folder is missing"
+                Permissions.log("revive: refused \(short), \(why)")
+                await MainActor.run { self.hud.showReceipt(.notOpened(why)) }
+            case .liveElsewhere:
+                Permissions.log("revive: refused \(short), already live elsewhere")
+                await MainActor.run {
+                    self.hud.showReceipt(.notOpened(
+                        "it's open in a terminal I don't control. End it there"))
                 }
-            case .failure(let error):
-                // The cause is a log line, not a card: an exit status means
-                // nothing to the person holding the mouse. What they get is
-                // the command that does not depend on this app's environment
-                // — which is exactly the axis the 24 Aug failure lived on,
-                // where every in-app launch died and this line worked all
-                // morning — and a retry offer only when a retry could differ.
-                Permissions.log("revive: failed \(sessionId.prefix(8)) — \(error.message)")
-                Failures.report(.reviveFailed,
-                                reason: "revive failed: \(error.message)", session: sessionId)
+            case .exited(let lastScreen):
+                // A card, not a chip: the reason is a sentence (1 Sep: this
+                // was "already running somewhere", three times, for threads
+                // that had never had a terminal).
+                let why = lastScreen.map { SessionLauncher.pointOfFailure(in: $0) }
+                Permissions.log("revive: \(short) exited without resuming, "
+                    + (why ?? "nothing on its screen to read"))
+                await MainActor.run {
+                    self.hud.showResult(why.map { "\(name) didn't start. It said: \($0)" }
+                        ?? "\(name) didn't start, and it left nothing on screen "
+                            + "to explain why.")
+                }
+            case .failed(let message, let worthRetrying, let harness):
+                Permissions.log("revive: failed \(short), \(message)")
+                Failures.report(.reviveFailed, reason: "revive failed: \(message)",
+                                harness: harness, session: sessionId)
+                // The command that does not depend on this app's environment
+                // (24 Aug: every in-app launch died and this line worked all
+                // morning). In the agent's OWN harness spelling (26 Aug).
+                let launch = HarnessLaunch.forExistingSession(sessionId)
+                guard harness == ClaudeCodeAdapter().id, let cwd else {
+                    await MainActor.run { self.hud.showReceipt(.notOpened("couldn't attach")) }
+                    return
+                }
                 let manual = SessionLauncher.manualRevival(
-                    sessionId: sessionId, directory: command.cwd, launch: launch)
-                await MainActor.run { [weak self] in
-                    guard let self else { return }
+                    sessionId: sessionId, directory: cwd, launch: launch)
+                await MainActor.run {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(manual, forType: .string)
                     self.hud.showResult(
-                        "Couldn't reopen \(name) here. Copied the manual revival command to "
-                        + "your clipboard. Paste it in a terminal."
-                        + (error.worthRetrying ? " Or tap it again." : ""))
+                        "Couldn't open \(name) here. The command that starts it by hand "
+                        + "is on your clipboard. Paste it in a terminal."
+                        + (worthRetrying ? " Or tap it again." : ""))
                 }
             }
         }
     }
 
-    /// Wait for a just-resumed session to become visible as a live process,
-    /// and hand its pid to the card on stage so GO TO AGENT appears.
-    ///
-    /// `revive()` announces the session's stored brief BEFORE resuming it
-    /// (ruled 18 Aug: a recap has nothing worth waiting on), so the live-pid
-    /// lookup inside that announce runs against a session that has not been
-    /// relaunched yet and the card paints without its door. Something has to
-    /// come back afterwards and finish the job.
-    ///
-    /// The Claude branch had this loop inline and its own comment said it
-    /// served both harnesses — "attemptCodexResume already writes an
-    /// ownership record on a successful attach, so liveNonRegistrySessions()
-    /// has it from the first iteration". True, and unreachable: the Codex
-    /// branch returns several hundred lines earlier and never arrived here.
-    /// Robert, 31 Aug, on a card reading "01A05338 · RESUMED": "go to agent
-    /// never appeared". So it is one function that both branches call, rather
-    /// than one branch's loop that the other is documented to share.
-    ///
-    /// Twenty tries at 400ms. Registration is another process's timing, not
-    /// this call's, and two seconds was a deadline chosen when nothing
-    /// depended on it.
-    @discardableResult
-    func confirmRevivedPid(sessionId: String, tries: Int = 20) async -> Int? {
-        for _ in 0..<tries {
-            if let pid = ((ClaudeAgentsCLI().sessions() ?? [])
-                + FileSessionOwnershipStore.shared.liveNonRegistrySessions())
-                .first(where: { $0.sessionId == sessionId })?.pid {
-                await MainActor.run { [weak self] in
-                    self?.hud.attachLivePid(pid, sessionId: sessionId)
-                }
-                return pid
+    /// It launched and it is not answering. Show the pane and quote it,
+    /// whatever is on it: registration failed, and its screen is the only
+    /// thing that knows why (27 Aug). Name the question when the adapter
+    /// knows it, and carry the pid so the card grows GO TO AGENT (21 Sep:
+    /// "needs me what?"). The card states what was measured, which is true
+    /// for every dialog nobody has named yet.
+    private func sayNeverRegistered(sessionId: String, name: String, pane: TmuxPaneAddress,
+                                    cwd: String, openItsTerminal: Bool) async {
+        let launch = HarnessLaunch.forExistingSession(sessionId)
+        let asked = SessionLauncher.paneQuestion(pane: pane, adapter: launch.adapter)
+        let screen = asked.tail
+        let pid = ProcessProbe.pid(onTty: pane.paneTty, containing: sessionId)
+        Permissions.log("revive: \(sessionId.prefix(8)) launched but never registered "
+            + "(pid \(pid.map(String.init) ?? "unknown")). "
+            + (asked.says.map { "It is on a question this app knows: \($0) " } ?? "")
+            + (openItsTerminal ? "Opening a window. " : "No window, the act was not Go to Agent. ")
+            + "Its screen says: "
+            + (screen.isEmpty ? "(nothing readable)" : screen))
+        // Only Go to Agent opens a terminal (ruled 2 Dec 2026). The card
+        // carries the pid, so it has the Go to Agent door either way.
+        let opened = openItsTerminal && SessionLauncher.showPane(
+            pane: pane,
+            why: "the start never registered, and its screen is the only thing that knows why")
+        let manual = SessionLauncher.manualRevival(sessionId: sessionId, directory: cwd, launch: launch)
+        await MainActor.run {
+            // The clipboard is the fallback for when no window could open.
+            if openItsTerminal && !opened {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(manual, forType: .string)
             }
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            self.hud.showResult(
+                (pid == nil
+                 ? "\(name) didn't start."
+                 : "\(name) is up but hasn't started. It's waiting on this:")
+                + (screen.isEmpty ? "" : " " + screen)
+                + (opened || pid == nil || !openItsTerminal ? ""
+                   : " I couldn't open its terminal; the command that starts "
+                     + "it by hand is on your clipboard."),
+                about: (sessionId: sessionId, pid: pid, label: name))
         }
-        return nil
     }
 
     /// The invitation's other half: a fresh agent in the artifact's own

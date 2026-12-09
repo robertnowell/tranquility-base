@@ -180,6 +180,44 @@ extension Coordinator {
     /// `heard`; the announce path (nextToAnnounce) is the only consumer that
     /// filters on it.
     public func waiting() throws -> [WaitingSession] {
+        // THE LAMP DECIDES, NOT THE PROCESS (ruling 7, 30 Nov 2026).
+        //
+        // A turn waits on the user when its agent's lamp is on. Until that
+        // day it waited only while the agent had a process, on the argument
+        // below: "if the session is gone there is no tab to open and nobody
+        // to answer". A reply starts the process now, so there is always
+        // somebody to answer, and the filter had become the reason a restart
+        // of the Mac changed the panel: measured that day on the real grid,
+        // 14 of 21 lit rows lost their unread or heard mark with no process,
+        // and the announcer had nothing to say.
+        //
+        // The lamp rule for a turn: its agent is in the on file, or the turn
+        // arrived since the first day. That second half is what keeps the
+        // filter's other job, which it did by accident: an old turn of an
+        // agent nobody has touched for months stays out, so nothing reads a
+        // backlog aloud. Only the turns of lit agents wait.
+        //
+        // No liveness probe on this path at all, so a probe that fails can
+        // no longer change what waits.
+        //
+        // The store applies the lamp rule itself, and counts its limit after
+        // scheduled runs have left (ruling 8, 2 Dec 2026). The newest 200
+        // rows of every kind, filtered here, lost a lit agent about 7 days
+        // after its last turn: see `QueueStore.litWaitingSessions`.
+        if let lit = lamps?() {
+            let lamp = try store.litWaitingSessions(on: lit.on, since: lit.since) {
+                !SessionDiscovery.isHeadless(transcriptPath: $0.transcriptPath)
+            }
+            // A remote agent waits by its provider's word, whatever its
+            // lamp. It has no transcript on this Mac and few rows, so the
+            // newest 200 hold it.
+            let listed = Set(lamp.map(\.sessionId))
+            let remote = yours(try store.waitingSessions())
+                .filter { isRemote($0.sessionId) && !listed.contains($0.sessionId) }
+            return remote.isEmpty ? lamp : (lamp + remote).sorted { $0.latestId > $1.latestId }
+        }
+        // Before the first day is recorded, the rule as it was.
+        //
         // Announcing fails OPEN. If the probe cannot answer, every session is
         // treated as live: the worst outcome is announcing a job that already
         // exited, which costs one keypress. The old collapse of failure into []

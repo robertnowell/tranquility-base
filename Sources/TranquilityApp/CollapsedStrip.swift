@@ -93,9 +93,9 @@ final class CollapsedStrip: NSView {
 
     // MARK: - Rows
 
-    /// The grid's own rule for a solid green: a ready lamp you have not opened.
+    /// The grid's own rule for a solid green: a ready lamp with an unheard turn.
     static func unread(in rows: [SessionRow]) -> Int {
-        rows.filter { $0.lamp == .ready && $0.read != .opened }.count
+        rows.filter { $0.lamp == .ready && !$0.hollowLamp }.count
     }
 
     func show(rows: [SessionRow]) {

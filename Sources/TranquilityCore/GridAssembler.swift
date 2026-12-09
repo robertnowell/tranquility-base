@@ -87,7 +87,7 @@ public enum GridAssembler {
     public static func lampAndReason(
         for evidence: SessionActivity.Evidence?, sessionId: String,
         live: LiveSession?, boundary: SessionActivity.TurnBoundary? = nil,
-        pickedUp: Bool = false, isInFlight: Bool, harness: String? = nil
+        isInFlight: Bool, harness: String? = nil, livenessKnown: Bool = false
     ) -> (lamp: Lamp, reason: String?, detail: String?) {
         // `isInFlight` HAS NO DEFAULT, since 13 Sep. It used to, and the
         // extraction in #381 forgot to pass it on two of the four bands, which
@@ -106,8 +106,8 @@ public enum GridAssembler {
         // for one that did (see `Testimony`); and that the rules are testable as
         // properties rather than only as examples.
         let verdict = self.verdict(for: evidence, sessionId: sessionId, live: live,
-                                   boundary: boundary, pickedUp: pickedUp,
-                                   isInFlight: isInFlight, harness: harness)
+                                   boundary: boundary, isInFlight: isInFlight,
+                                   harness: harness, livenessKnown: livenessKnown)
         return (verdict.lamp, verdict.because, verdict.detail)
     }
 
@@ -118,16 +118,35 @@ public enum GridAssembler {
     public static func verdict(
         for evidence: SessionActivity.Evidence?, sessionId: String,
         live: LiveSession?, boundary: SessionActivity.TurnBoundary? = nil,
-        pickedUp: Bool = false, isInFlight: Bool, harness: String? = nil
+        isInFlight: Bool, harness: String? = nil, livenessKnown: Bool = false,
+        seenIdleAt: Date? = nil
     ) -> Verdict {
-        let resumed = AgentRestart.resumed(
-            startedAt: live?.startedAtDate,
-            lastWord: AgentRestart.lastWord(observedAt: evidence?.observedAt,
-                                            boundary: boundary))
+        let lastWord = AgentRestart.lastWord(observedAt: evidence?.observedAt,
+                                             boundary: boundary)
+        let resumed = AgentRestart.resumed(startedAt: live?.startedAtDate, lastWord: lastWord)
         return SessionVerdict.resolve(
-            process: SessionVerdict.testimony(of: live, harness: harness, resumed: resumed),
+            process: SessionVerdict.testimony(of: live, harness: harness, resumed: resumed,
+                                              known: livenessKnown),
             file: evidence.map { Testimony.says($0.activity) } ?? .silent,
-            resumed: resumed, pickedUp: pickedUp, isInFlight: isInFlight)
+            resumed: resumed, isInFlight: isInFlight,
+            turnWasOver: TurnWitness.turnWasOver(seenIdleAt: seenIdleAt, lastWord: lastWord))
+    }
+
+    /// Whether this read is the disagreement `TurnWitness` exists to keep:
+    /// the file says a turn is open, the process says it is idle, and that
+    /// has not been written down since the file's last word.
+    public static func sawTheTurnOver(
+        evidence: SessionActivity.Evidence?, live: LiveSession?,
+        boundary: SessionActivity.TurnBoundary?, seenIdleAt: Date?
+    ) -> Bool {
+        guard live?.status == "idle", AgentRestart.stopped(for: evidence?.activity) != nil
+        else { return false }
+        let lastWord = AgentRestart.lastWord(observedAt: evidence?.observedAt, boundary: boundary)
+        // A process that came up after the last word is a different process:
+        // its idleness says nothing about the turn the file describes.
+        guard !AgentRestart.resumed(startedAt: live?.startedAtDate, lastWord: lastWord)
+        else { return false }
+        return !TurnWitness.turnWasOver(seenIdleAt: seenIdleAt, lastWord: lastWord)
     }
 
     /// What an amber verdict is for the failure stream, or nil when it is
@@ -135,11 +154,9 @@ public enum GridAssembler {
     ///
     /// Every amber reports (23 Sep 2026). The KIND is the witness, which the
     /// arbiter states as a fact about where the evidence came from; nothing
-    /// here reads the sentence. The one exclusion is `.user`: "standing by"
-    /// is a row the person switched on a second ago, with nothing wrong, and
-    /// filing that as a failure would report the person's own tap. `.delivery`
-    /// and `.none` never produce a blocked verdict, so they return nil by
-    /// construction rather than by policy.
+    /// here reads the sentence. `.delivery` and `.none` never produce a
+    /// blocked verdict, so they return nil by construction rather than by
+    /// policy.
     public static func amber(verdict: Verdict) -> SessionRow.Fault? {
         guard verdict.state == .blocked else { return nil }
         let reason = verdict.detail ?? verdict.because ?? "amber, no reason given"
@@ -147,8 +164,29 @@ public enum GridAssembler {
         case .file: return SessionRow.Fault(kind: .agentFault, reason: reason)
         case .process: return SessionRow.Fault(kind: .agentWaiting, reason: reason)
         case .restart: return SessionRow.Fault(kind: .agentRestarted, reason: reason)
-        case .user, .delivery, .none: return nil
+        case .delivery, .none: return nil
         }
+    }
+
+    /// Which harness wrote a transcript, from where it lives, for a session
+    /// with no process to ask. Nil when the path does not say.
+    ///
+    /// The arbiter needs it to tell `absent` from `outOfScope`: Claude Code
+    /// registers with a liveness service and Codex does not, so only the
+    /// first can be known to have no process.
+    public static func harness(fromTranscript path: String?) -> String? {
+        guard let path else { return nil }
+        if path.contains("/.codex/") { return CodexAdapter().id }
+        if path.contains("/.claude/") { return ClaudeCodeAdapter().id }
+        return nil
+    }
+
+    /// The harness names itself in the hover when it is not the default one,
+    /// matching this app's rule that explanatory text lives in a tooltip. On
+    /// every band since 30 Nov 2026, so the hover does not change when the
+    /// process ends. Codex used to get a whole second band for this line.
+    public static func harnessNote(_ harness: String?) -> String? {
+        harness == CodexAdapter().id ? "Codex session" : nil
     }
 
     /// The tab's string for a session, or nil while it has none: the
