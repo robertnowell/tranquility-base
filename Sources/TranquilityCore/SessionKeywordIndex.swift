@@ -205,6 +205,14 @@ public actor SessionKeywordIndex {
     /// The most text one report page contributes, in characters.
     static let reportLimit = 200_000
 
+    /// Folders under an agent's hub that hold working files, not reports.
+    /// `scratch` is where agents put downloads and probes. A leading
+    /// underscore marks drafts and build output, and the hub mirror skips
+    /// every file and folder with that mark (`HubMirror.walk`).
+    static func isWorkingFolder(_ name: String) -> Bool {
+        name == "scratch" || name.hasPrefix("_")
+    }
+
     private struct FileStamp: Equatable {
         let inode: UInt64
         let size: UInt64
@@ -336,9 +344,21 @@ public actor SessionKeywordIndex {
             for directory in source.reportDirectories {
                 let hub = directory.resolvingSymlinksInPath().path
                 guard let walker = FileManager.default.enumerator(at: directory,
-                    includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { continue }
-                for case let url as URL in walker where url.pathExtension.lowercased() == "html" {
+                    includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+                    options: [.skipsHiddenFiles]) else { continue }
+                for case let url as URL in walker {
                     try Task.checkCancellation()
+                    // A working folder holds what the agent fetched or is still
+                    // writing. None of it is something the agent reported.
+                    if Self.isWorkingFolder(url.lastPathComponent),
+                       (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
+                        walker.skipDescendants()
+                        continue
+                    }
+                    // A page whose own name starts with an underscore is held
+                    // back from the hub in the same way.
+                    guard url.pathExtension.lowercased() == "html",
+                          !url.lastPathComponent.hasPrefix("_") else { continue }
                     // The generated hub repeats the same turns and links to other
                     // agents. Index the actual reports rather than that navigation.
                     // A report in a folder of its own is `index.html` too, and
@@ -355,7 +375,11 @@ public actor SessionKeywordIndex {
                         defer { result.reportSeconds += Date().timeIntervalSince(reportBegan) }
                         // Bounded: one page here was 1.7 MB of pasted log, and
                         // an excerpt is cut from the stored text on every search.
-                        let text = String(HubRead.text(try String(contentsOf: url, encoding: .utf8))
+                        // A file that is not text has nothing to quote, like an
+                        // empty page: a compressed download saved as .html is one.
+                        // It is read once. A file that cannot be opened is tried again.
+                        let page = String(data: try Data(contentsOf: url), encoding: .utf8) ?? ""
+                        let text = String(HubRead.text(page)
                             .trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.reportLimit))
                         try db.write { connection in
                             try Self.forget(connection, path: path)
