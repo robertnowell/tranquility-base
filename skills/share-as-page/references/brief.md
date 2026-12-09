@@ -6,7 +6,13 @@ Ruled 25 Sep 2026 after a deep research pass (agent a8e3f054, `2026-09-25-inform
 
 ## The shape: three levels, far apart
 
-1. **The message.** Three to six words at seven times body size: "Two chips moved." Then the lede, whose first sentence, in bold, is the one-sentence claim with a verb; two more sentences at most. Then the dark block: what needs them, or "nothing to decide". The scale is measured, not felt: typesafe.ai sets a four-word headline at 140px over 17px body, an eight-to-one jump; a sentence at 54px over 16px was called "relatively indistinguished" (27 Sep).
+1. **The head.** Four parts, and each part has one job.
+   - **The title names the subject and the kind of page.** "Nav menu Contentful schema: design proposal". Four to nine words, at four times body size, with no full stop. It is a name, not a sentence. Use the name that the reader uses for the subject, then the kind: proposal, plan, QA report, audit, status, runbook, answer. Put a colon between the two when the nouns pile up. Test: in a list of a hundred pages, the title alone says what the page is about and what kind of page it is. The `<title>` tag holds the same words.
+   - **The purpose starts the lede.** One or two sentences that say who the page is for and which question or request it answers: "Sean at Cash App asked how the redesigned navigation fits Contentful. This page shows the schema that Coframe proposes, before any PR."
+   - **The answer is the bold sentence of the lede.** One sentence with a verb: the finding, the proposal or the request. One more sentence at most.
+   - **The dark block** says what needs them, or "nothing to decide".
+
+   Ruled 5 Dec 2026, on a count. From 27 Sep the title was the message in three to six words ("Two chips moved."), because a sentence at 54px over 16px body was called "relatively indistinguished". A message that short dropped its subject: on 5 Dec, 120 of the 141 pages written in four days had a headline that did not hold the first word of their own file name (`page-headline-rule`, agent 592ef6d6). Robert, on a page headed "Three new navigation types.": "what is this supposed to mean to anyone", "I'm often wondering: what's the point?". That page said what it was for only in its description tag, which no reader sees. The size jump stays, smaller: a title of six words does not fit at seven times body size.
 2. **The claims.** One row per claim, a full sentence each, with a status dot and one figure. Read only the rows and the argument survives. Five to seven rows; a second, smaller list for what deliberately did not change.
 3. **The artifacts.** Under their claim, never in a separate section, and never collapsed: no accordion, no toggle (ruled 5 Oct 2026; an accordion that starts open hides nothing, and a click on it hides what you were reading). The thing itself: the screenshot, the diff hunk, the raw rows, the literal prompt, or a figure or diagram when the question asks for one. A one-line caption saying what to look at. See Evidence rules below.
 
@@ -18,7 +24,7 @@ Start with `hq-page new <slug> --session=<your full session id>` (add `--brand=N
 |---|---|---|---|
 | 1 | **Verdict first.** The answer is a sentence in the first screen, and it is conclusive. | Cochrane mandated a key-message slot; 80% of summaries still had no conclusion. A slot is not an answer. | Is there an answer, not a box, in the first screen? |
 | 2 | **One anchor.** One element is visibly the most important. | Dashboard reading opens on the title 66% of the time; big numbers are visited early, long text late and inconsistently. | Count elements at the largest size. One. |
-| 3 | **Headings are claims.** Every heading is a sentence with a verb. | Assertion-evidence: sentence headline over visual evidence beat topic headings on comprehension and delayed recall, N=110, p<.01. | Read only the headings. Does the argument survive? |
+| 3 | **Claim rows are claims.** Every claim row is a sentence with a verb. The title is not a claim row: it names the page. | Assertion-evidence: sentence headline over visual evidence beat topic headings on comprehension and delayed recall, N=110, p<.01. | Read only the claim rows. Does the argument survive? |
 | 4 | **Evidence is the artifact, beside the claim.** The screenshot, the diff, the rows, the prompt. Prose about the evidence is not evidence. | Contiguity is a measured multimedia lever; the trust half is a ruling: "editorial over the data is way less useful than the data itself." | For each claim: a checkable artifact within one screen? Artifact 2, derived table 1, prose 0. |
 | 5 | **Encoding fits the task.** Trends as graphs on a common scale, lookups as tables, status as colour plus shape plus label, counts with denominators. | Cognitive fit: graphs win simple trend tasks and lose to tables as tasks get complex. Natural frequencies moved physicians from 10% correct to most correct. | Any trend told in prose? Any bare percentage without its denominator? |
 | 6 | **Big jumps in hierarchy.** Three levels; detail attached to its claim, open. No paragraph over 80 words. | Readers scan: 79% scan, 20 to 28% of words get read, half a page only under about 111 words. | Words above the fold; longest paragraph; can every detail be reached from its claim without scrolling? |
@@ -42,7 +48,7 @@ Ruled 27 Sep 2026 after the beige boxes were called "not doing it": the reader c
 | Caption, not label | Every artifact carries a caption below, in a sentence, at full ink. No label bar above. Uppercase tracked mono is for the kicker, the section labels and the status figure, nothing longer. |
 | Gap | Plain italic text with a faint left rule, where the artifact would sit. |
 
-Three page rules came with it. The kicker is two items, brand and date; refs and "follows" go in the tail as links. The lede is under 45 words with one bold clause. Options in the needs-you block are regular weight, one line each; the recommendation is marked with a filled dot and the word, not bolded.
+Three page rules came with it. The kicker is two items, brand and date; refs and "follows" go in the tail as links. The lede is under 50 words with one bold sentence, after the purpose. Options in the needs-you block are regular weight, one line each; the recommendation is marked with a filled dot and the word, not bolded.
 
 ## The screenshot discipline
 
@@ -70,11 +76,11 @@ The shape never changes. The skin is one `:root` block, and it belongs to the su
 
 The layout rules above say where words go. This section says how to write them. The spoken updates already follow a modified ASD-STE100 (`contracts/gateway/v1/summary.prompt.txt`, Writing standard). Pages use the same grammar, without the spoken word caps. Robert, 16 Oct: the reports are "honestly sometimes quite hard to follow".
 
-It applies to every sentence you write: the headline, the lede, the needs-you block, each claim row, each caption. It does not apply to artifacts. Quote code, rows, logs and prompts exactly.
+It applies to every sentence you write: the lede, the needs-you block, each claim row, each caption. The title is a name, not a sentence, and follows the rule in The shape. It does not apply to artifacts. Quote code, rows, logs and prompts exactly.
 
 From ASD-STE100:
 
-- **Complete sentences.** Every sentence has a subject and a verb, and keeps its articles. "Wave 5 in, holdout set." is wrong. "We imported wave 5 and kept a holdout." is right. A headline is a sentence too.
+- **Complete sentences.** Every sentence has a subject and a verb, and keeps its articles. "Wave 5 in, holdout set." is wrong. "We imported wave 5 and kept a holdout." is right. The title is the one exception: it names the page.
 - **Short sentences, one idea each.** Twenty words at most. If a sentence holds "and", "so" or "but" between two facts, think about two sentences.
 - **Simple tenses, active voice.** Name who did it: "We merged it", "Sunset suppressed them", not "it was merged" or "having been suppressed".
 - **No semicolons.** Use a full stop. A colon may introduce a list or an example.
@@ -86,7 +92,7 @@ From ASD-STE100:
 Modified for pages:
 
 - **Explain every name the first time.** An account, segment, flow, script or code name gets a few words that say what it is: "K2, the second Klaviyo account". Do this once, where the name first appears on the page, usually the lede. After that, use the bare name. Ruled 16 Oct: explaining it again in every claim row made a test report 41% longer, and half of that growth was the same explanation repeated.
-- **Identifiers go in captions and artifacts.** Segment IDs, hashes, file paths and function names are evidence. Keep them out of the headline, the lede and the claim rows.
+- **Identifiers go in captions and artifacts.** Segment IDs, hashes, file paths and function names are evidence. Keep them out of the title, the lede and the claim rows. The name of the subject is not an identifier: the title uses it.
 - **Numbers keep digits.** Give each one a unit and, for a share, its denominator: "646 of 1,311 people".
 - **Say why with "because".** When a sentence gives a cause, use the word.
 - **Clear references.** "It", "this" and "that" point to a thing named in the same sentence or the sentence before. If not, repeat the name.
@@ -108,7 +114,7 @@ From the editorial pass (`2026-09-27-editorial-design-patterns`, agent a8e3f054)
 - **Artifacts open, always.** GOV.UK: do not use disclosure for what most readers need; users avoid the control. Nielsen Norman: scrolling beats deciding which heading to click. The eight-claim exception was withdrawn on 5 Oct 2026: claims are sections, not accordions.
 - **Text at 720px, evidence at 1000px.** Distill and Tufte hold text near 60 characters and give figures the page. A screenshot inside the text column is a click away from legible.
 - **Air between claims; a rule only under the section label.** tufte-css and Distill rule only the coarsest boundary. The number and the space carry the rows.
-- **The headline is under ten words and the lede answers it.** Axios: more than ten words means the lead is not found yet. The lede's first sentence answers the headline and carries the number, as Buffett's letters open with the year's gain.
+- **The title is four to nine words and the lede answers it.** The purpose states the question. The bold sentence answers it and carries the number, as Buffett's letters open with the year's gain.
 - **Figures line up.** Tabular figures in the status column and in any count (Butterick, grids of numbers).
 - **The summary is one declared sentence under 160 characters** (GOV.UK's rule, for the same reason: it is what every index shows).
 - **Two weights; tracked capitals only for labels.** Every text token passes 4.5:1 on the house paper and the status dots pass 3:1; a brand paper darker than the house needs the faint token re-measured.

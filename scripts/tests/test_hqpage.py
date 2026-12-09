@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -142,9 +143,10 @@ class ProvenanceTests(unittest.TestCase):
 
 class WritingStandardCheckTests(unittest.TestCase):
     """Both sides, on headlines from the 24 Oct audit: a checker that passes
-    everything, or flags everything, is worse than none."""
+    everything, or flags everything, is worse than none. Since 5 Dec 2026 the
+    title is a name, so the verb test feeds only the telemetry field."""
 
-    def test_headline_fragments_are_flagged_and_sentences_are_not(self):
+    def test_the_verb_test_tells_a_fragment_from_a_sentence(self):
         has_verb = _hook_namespace()["_ste_headline_has_verb"]
         for bad in ["Seat, not viewer.", "Four tiers, every cell filled.", "Three built, none live.",
                     "Proven by API, unseen by you.", "Ready for review.", "Backfill, then plan.",
@@ -166,12 +168,64 @@ class WritingStandardCheckTests(unittest.TestCase):
                  'This sentence keeps going well past the twenty word limit because it adds one more clause '
                  'and then another one after that.</p>')
         found = flags(dirty)
-        self.assertEqual([rule for rule, _ in found], ["headline with no verb", "semicolon", "22 words"])
+        self.assertEqual([rule for rule, _ in found], ["semicolon", "22 words"])
 
     def test_the_ask_tells_the_agent_to_rewrite_and_never_blocks(self):
-        ask = _hook_namespace()["_ste_ask"]('<h1>Ready for review.</h1>')
+        ask = _hook_namespace()["_ste_ask"]('<p class="lede">The sync fails; the alert stays green.</p>')
         self.assertIn("Rewrite these sentences under brief.md, Writing standard, then publish again.", ask)
-        self.assertIn('"Ready for review."', ask)
+        self.assertIn('"The sync fails; the alert stays green."', ask)
+
+    def test_a_title_is_a_name_and_is_never_quoted_as_a_broken_sentence(self):
+        ns = _hook_namespace()
+        page = ('<h1>Nav menu Contentful schema: design proposal</h1>'
+                '<p class="lede">Sean asked how the menu fits Contentful. <b>We propose three types.</b></p>')
+        self.assertEqual(ns["_ste_flags"](page), [])
+        self.assertEqual(ns["_ste_ask"](page), "")
+
+
+class TitleAndPurposeCheckTests(unittest.TestCase):
+    """5 Dec 2026: the title names the subject and the kind of page, and the
+    lede starts with the purpose. Both sides, on real titles."""
+
+    LEDE = '<p class="lede">Sean asked how the menu fits Contentful. <b>We propose three types.</b></p>'
+
+    def flags(self, page):
+        return _hook_namespace()["_title_flags"](page)
+
+    def test_a_title_that_names_its_page_passes(self):
+        for good in ["Nav menu Contentful schema: design proposal",
+                     "Page headline rule: cause and proposed fix",
+                     "Legendairy SB 646 page: QA report"]:
+            self.assertEqual(self.flags("<h1>%s</h1>%s" % (good, self.LEDE)), [], good)
+
+    def test_a_message_headline_is_flagged_for_its_full_stop_and_its_length(self):
+        found = self.flags("<h1>Three new navigation types.</h1>" + self.LEDE)
+        self.assertEqual(len(found), 1)
+        self.assertIn("the title ends in a full stop", found[0])
+        found = self.flags("<h1>Two chips moved.</h1>" + self.LEDE)
+        self.assertEqual(len(found), 2)
+        self.assertIn("the title is 3 words; it is four to nine", found[1])
+        long = "A very long title that keeps going well past the nine word limit"
+        self.assertIn("the title is 13 words", self.flags("<h1>%s</h1>%s" % (long, self.LEDE))[0])
+
+    def test_a_lede_that_opens_on_the_bold_answer_is_asked_for_its_purpose(self):
+        old = '<h1>Nav menu Contentful schema: design proposal</h1><p class="lede"><b>We propose three types.</b> Two decisions wait.</p>'
+        found = self.flags(old)
+        self.assertEqual(len(found), 1)
+        self.assertIn("who the page is for", found[0])
+
+    def test_a_page_with_no_title_and_no_lede_is_not_flagged(self):
+        self.assertEqual(self.flags("<p>Plain text.</p>"), [])
+
+    def test_the_scaffold_fills_the_placeholders_the_template_holds(self):
+        """hqpage.py replaced an h1 placeholder that the template had dropped, so
+        --title filled the tag and left the headline empty."""
+        template = (ROOT / "skills/share-as-page/templates/brief.html").read_text()
+        source = (ROOT / "skills/research-hq/scripts/hqpage.py").read_text()
+        holders = re.findall(r"""["'](<(?:title|h1)><!-- TITLE: .*? --></(?:title|h1)>)["'],""", source)
+        self.assertEqual(len(holders), 2)
+        for holder in holders:
+            self.assertIn(holder, template)
 
 
 class PageMetricsLineTests(unittest.TestCase):
@@ -206,7 +260,7 @@ class PageMetricsLineTests(unittest.TestCase):
         self.assertEqual((line["session"], line["harness"], line["type"], line["rules"]),
                          ("abcdef12-3456", "codex", "audit", "none"))
         self.assertEqual((line["claims"], line["semicolons"], line["headline_has_verb"], line["ste_flags"]),
-                         (1, 1, False, 2))
+                         (1, 1, False, 1))
 
     def test_a_page_stamped_with_rules_reports_them(self):
         with tempfile.TemporaryDirectory() as home:

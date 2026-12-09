@@ -231,9 +231,9 @@ def main(argv):
                             f'<meta name="intranet:brand" content="{brand}">')
     title = opts.get("title")
     if title:
-        page = page.replace("<title><!-- TITLE: two to five words, the message, not the topic --></title>",
+        page = page.replace("<title><!-- TITLE: the same words as the h1: the subject and the kind of page --></title>",
                             f"<title>{title}</title>")
-        page = page.replace("<h1><!-- TITLE: the one sentence they cannot miss. A finding with a verb, not a topic. --></h1>",
+        page = page.replace('<h1><!-- TITLE: four to nine words, no full stop: the subject and the kind of page. "Nav menu Contentful schema: design proposal" --></h1>',
                             f"<h1>{title}</h1>")
 
     page = stamp_provenance(page, session)
@@ -247,8 +247,8 @@ def main(argv):
           "Do not redirect this output or combine new, writing and publish in one call.")
     print('Example: <section class="claim" data-shows="text"><div class="head">The claim.</div>'
           '<div class="d"><pre>The literal evidence.</pre></div></section>')
-    print(f"This is a DRAFT: nothing publishes or opens it. Fill it here: one sentence at headline "
-          f"size, the dark needs-you block, one row per claim with its artifact under it (rules: {BRIEF}). "
+    print(f"This is a DRAFT: nothing publishes or opens it. Fill it here: a title that names the subject and the kind of page, "
+          f"a lede that starts with the purpose, the dark needs-you block, one row per claim with its artifact under it (rules: {BRIEF}). "
           f"When it is finished, run: hq-page publish {slug} --session={session}")
     return 0
 
