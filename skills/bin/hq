@@ -10,8 +10,8 @@
 #   hq turns <session>             one agent's own words, newest first
 #   hq page <session> <slug>       one page, as text
 #
-# The key comes from the panel's secrets, else HQ_TOKEN. The address comes from
-# ~/.claude/hq.json, else the built-in default, and never from an argument.
+# The key is HQ_TOKEN when set, else the one the app holds. The address comes
+# from ~/.claude/hq.json, else the built-in default, and never from an argument.
 set -euo pipefail
 
 base=$(python3 - <<'PY' 2>/dev/null || true
@@ -25,7 +25,28 @@ PY
 )
 base=${base:-https://hq.tranquilitybase.dev}
 
+# Where the key is, in the order it is looked for. hq-open keeps the same
+# order (hub_token there); scripts/tests/test_hq_key.py holds both to it.
+#
+#   1. HQ_TOKEN, for a caller that brings its own.
+#   2. The app's secrets file. Sign in writes the key here and nowhere else
+#      (HubPairing.adopt, Secrets.write), so on a Mac connected through the
+#      app this is the only place it exists. Until 9 Dec 2026 this script
+#      never read it: every hq command on such a Mac answered "not connected"
+#      while the same Mac was mirroring pages.
+#   3. The keychain item, from before the app moved its secrets to the file.
+#   4. The file the old connect script wrote. The app adopts it once and then
+#      re-pairs past it, so it is the oldest key and comes last.
 token=${HQ_TOKEN:-}
+if [ -z "$token" ]; then
+  secrets="${VOICE_DISPATCH_SUPPORT_DIR:-$HOME/Library/Application Support/VoiceDispatch}/secrets.json"
+  token=$(python3 -c 'import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        print((json.load(f).get("hub-token") or "").strip())
+except Exception:
+    pass' "$secrets" 2>/dev/null || true)
+fi
 if [ -z "$token" ]; then
   token=$(security find-generic-password -s voice-dispatch -a hub-token -w 2>/dev/null || true)
 fi

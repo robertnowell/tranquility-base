@@ -540,7 +540,7 @@ extension StatusHUD {
                 guard let self, let panel = self.panel else { return false }
                 self.trayRow.setComposing(true)
                 let took = panel.makeFirstResponder(self.trayRow.compose)
-                if took { self.trayRow.hideCaret() }
+                if took { self.trayRow.quietCaret() }
                 return took
             }
         }

@@ -4137,7 +4137,7 @@ final class StatusHUD: NSObject {
         trayRow.setComposing(true)
         render()
         let took = panel.makeFirstResponder(trayRow.compose)
-        trayRow.hideCaret()
+        trayRow.quietCaret()
         Permissions.log("paste: typed line \(took ? "took" : "REFUSED") the keys; editing="
             + "\(trayRow.compose.currentEditor() != nil) hidden=\(trayRow.compose.isHiddenOrHasHiddenAncestor)")
     }
