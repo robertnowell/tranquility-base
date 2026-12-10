@@ -1056,6 +1056,65 @@ def _evidence_flags(body):
     return flags
 
 
+# ---------------------------------------------------------------------------
+# ONE IDEA, ONE STATEMENT (10 Dec 2026; brief.md, One idea, one statement).
+#
+# Robert, on two claim rows: "it is not amount of information content
+# communicated in a report, it is instead the amount of text used to
+# communicate an idea." Counted the same day on 60 pages: all 323 claim rows
+# had a sub-line and all 323 had a figure, and in 122 the figure held only
+# numbers that the sentence beside it already said. The template offered the
+# slots, so every slot got filled.
+#
+# Two things a parser can see, named with the rows, never a gate: a figure
+# whose numbers all stand in the claim or its sub-line, and a page of four or
+# more claims where every one carries a sub-line. It cannot see a sentence
+# that says nothing or a name nobody explained, and it does not pretend to.
+_NUMBER_WORDS = {"zero": "0", "no": "0", "none": "0", "one": "1", "two": "2", "both": "2",
+                 "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+                 "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12"}
+def _numbers_in(text):
+    text = text.lower().replace(",", "")
+    found = {n.split(".")[0] for n in re.findall(r"\d+(?:\.\d+)?", text)}
+    found |= {_NUMBER_WORDS[w] for w in re.findall(r"[a-z]+", text) if w in _NUMBER_WORDS}
+    return found
+def _one_idea_ask(body):
+    rows = []
+    main = []
+    for kind, inner in re.findall(r'<section class="claim([^"]*)"[^>]*>(.*?)</section>', body, flags=re.S):
+        c = re.search(r'<span class="c">(.*?)</span>\s*<span class="s">(.*?)</span>', inner, flags=re.S)
+        if not c:
+            continue
+        # The small list (what did not change) never had sub-lines: the habit
+        # is read from the main rows.
+        main.append("small" not in kind)
+        strip = lambda x: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", re.sub(r"<!--.*?-->", " ", x, flags=re.S))).strip()
+        em = re.search(r"<em>(.*?)</em>", c.group(1), flags=re.S)
+        claim = strip(re.sub(r"<em>.*?</em>", " ", c.group(1), flags=re.S))
+        rows.append((claim, strip(em.group(1)) if em else "", strip(c.group(2))))
+    if not rows:
+        return ""
+    said = []
+    for claim, sub, figure in rows:
+        # A reference is not a count: "#815" and "PR 2456" name a thing.
+        wanted = _numbers_in(re.sub(r"(#|\b(?:pr|issue|pull request)\s*)\d+", " ", figure, flags=re.I))
+        if wanted and wanted <= (_numbers_in(claim) | _numbers_in(sub)):
+            said.append('"%s" beside "%s"' % (figure, (claim[:50] + "...") if len(claim) > 50 else claim))
+    parts = []
+    if said:
+        parts.append("%d of %d figures hold only numbers that the claim or its sub-line already says: %s. "
+                     "Give the figure a number the sentence does not say, or leave the dot alone"
+                     % (len(said), len(rows), "; ".join(said[:3])))
+    subs = [sub for (_, sub, _), is_main in zip(rows, main) if is_main]
+    if len(subs) >= 4 and all(subs):
+        parts.append("every one of the %d claims has a sub-line. A sub-line is for a condition or a comparison "
+                     "that changes how the claim reads. Delete each one that tells how you worked or says the "
+                     "claim again" % len(subs))
+    if not parts:
+        return ""
+    return ("\n\nONE IDEA, ONE STATEMENT (advisory; brief.md): " + ". ".join(parts) + ". "
+            "Read each sentence alone and ask what the reader knows or does after it that they did not before.")
+
 # THE WRITING STANDARD (24 Oct 2026; brief.md, Writing standard: modified
 # ASD-STE100). Robert: "context is the main problem, but if the report fails,
 # just ask the agent to retry." So this never blocks: it quotes the sentences
@@ -1273,6 +1332,7 @@ def _shape_ask(path):
             + (" " + "; ".join(flags) + "." if flags else " Within target.")
             + tpl
             + " The target and the worked example are in share-as-page/references/brief.md."
+            + _one_idea_ask(body)
             + _ste_ask(body))
 
 # ---------------------------------------------------------------------------
