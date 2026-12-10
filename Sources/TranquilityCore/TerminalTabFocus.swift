@@ -3,41 +3,47 @@ import Foundation
 /// Bring a live session to the front — the addressing half of "go to
 /// session".
 ///
-/// An agent's terminal is a tmux pane, and a pane is reached by attaching to
-/// its tmux session. So there is one mechanism and one question: is there
-/// already a window attached to it that we opened, or does one need opening?
+/// An agent's terminal is a tmux pane, and a pane is reached through a tmux
+/// client. This app keeps ONE Terminal window with one client in it (ruled 9
+/// Dec 2026: "one window. Go to Agent changes that window to the agent that
+/// you ask for"). So there is one question: is that window still alive?
 ///
-///   1. **A window we opened.** `TerminalWindows` holds Terminal's own window
-///      id, recorded at the moment we opened it. Raising by id is exact.
-///   2. **Otherwise, a fresh one.** `tmux attach -d` detaches whatever client
-///      was there — so the previous window closes itself rather than being
-///      left as a second view onto the same pane — and the new window's id is
-///      recorded on the way past.
+///   1. **It is, and it shows this agent.** Raise it.
+///   2. **It is, and it shows another agent.** `tmux switch-client` moves its
+///      client to this agent's session, and then the window is raised.
+///   3. **It is not.** Open a window with `tmux attach -d`, and write down
+///      which window and which client it is (`TerminalViewer`).
 ///
-/// **There is no tty matching here any more, and there must never be again.**
-/// Terminal reports the tty of a tab whose shell has exited, and macOS
-/// recycles tty device numbers, so a tty names several tabs at once and only
-/// one of them is alive. Measured 13 Sep 2026: 61 Terminal windows on one
-/// machine, `/dev/ttys045` claimed by five of them, four dead. The old
-/// `tty of tabs of windows` walk returned the first match — a dead canary
-/// window, left behind by `scripts/canary.sh` — and reported `.focused`,
-/// twelve presses in a row, while the agent sat in window 61. Filtering that
-/// list by liveness was considered and rejected: it stacks a second scraped
-/// fact on the first and the two have to agree, which is the shape of the bug
-/// rather than a fix for it. We open the window, so we know its id; nothing
-/// needs to be inferred.
+/// Until that ruling each agent had a window of its own, raised by the id
+/// recorded when it was opened, and the windows piled up: 9 on the machine
+/// this was written on. Terminal has no script command for a new tab
+/// (measured 18 Aug, and again 3 Dec 2026 with the setting that opens new
+/// windows as tabs: three of three opened as windows).
 ///
-/// One osascript run per focus, one Apple event, no tab walk at any size. The
-/// walk it replaces is what froze the app at 192 open tabs (issue 14).
+/// **Whether the window is alive is tmux's answer, not Terminal's.** The
+/// record holds the pid of the client, and `tmux list-clients` lists only
+/// clients that are running. Terminal goes on answering for a closed window
+/// (14 Sep), and its title names the command it first ran, which is the
+/// first agent the window ever showed and not the one it shows now.
+///
+/// **There is no tty matching against Terminal here, and there must never be
+/// again.** Terminal reports the tty of a tab whose shell has exited, and
+/// macOS recycles tty device numbers, so a tty names several tabs at once and
+/// only one of them is alive. Measured 13 Sep 2026: 61 Terminal windows on
+/// one machine, `/dev/ttys045` claimed by five of them, four dead. The window
+/// is found by the id recorded when this app opened it. A client's tty is
+/// used in one place only, as the name tmux itself gives a client it lists.
+///
+/// The walk over every tab is what froze the app at 192 open tabs (issue
+/// 14). Nothing here walks tabs.
 public enum TerminalTabFocus {
     public enum Outcome: Equatable, Sendable {
         /// The tab is selected, its window raised, Terminal activated — or,
         /// for a tmux pane, a fresh window is now attached to it.
         case focused
-        /// The window we remembered for this session is closed, or is open
-        /// but no longer showing it (its name carries another session's
-        /// attach). Internal to the focus path: it is the signal to forget
-        /// the id and attach fresh, and a fresh attach never returns it.
+        /// Terminal has no usable window under the id this app recorded.
+        /// Internal to the focus path: it is the signal to forget the
+        /// record and open a window, and opening one never returns it.
         case tabGone
         /// Terminal did not answer inside the deadline. The tab may well
         /// still exist — the honest message is "busy", not "gone".
@@ -187,54 +193,34 @@ public enum TerminalTabFocus {
             """
     }
 
-    /// Raise a window we opened earlier, by Terminal's own id.
+    /// Raise the window this app opened, by Terminal's own id.
     ///
     /// No tty, no tab walk, no search. Either the id still names a usable
     /// window or it does not, and "notfound" is a fact rather than a
-    /// near-miss — which is exactly what the tty match could never say,
-    /// because a recycled tty on a dead tab looks identical to a live one.
+    /// near-miss.
     ///
     /// **`exists` alone is not that fact.** Measured against the real
-    /// Terminal, 14 Sep, minutes after #418 shipped: a window that has been
-    /// CLOSED goes on answering `exists window id N` with true, as a zombie
-    /// object reporting `tabs = 0` and `visible = false`. Raising it succeeds
-    /// silently and shows the reader nothing — the same defect #418 existed
-    /// to remove (a predicate that cannot tell a corpse from the real thing),
-    /// reintroduced one layer up in the fix for it.
+    /// Terminal, 14 Sep: a window that has been CLOSED goes on answering
+    /// `exists window id N` with true, as an object reporting `tabs = 0` and
+    /// `visible = false`. A window with no tabs has nothing to show, so the
+    /// tab count is the honest test. `visible` would also reject a minimised
+    /// window, which is somebody's real terminal.
     ///
-    /// A window with no tabs has nothing to show, so the tab count is the
-    /// honest test. `visible` separates the two cases too, but would also
-    /// reject a merely minimised window, which is somebody's real terminal.
-    ///
-    /// **And a live window is not yet OUR window.** Existence and a tab count
-    /// say the id names something on screen; neither says it is showing this
-    /// agent. 17 Sep: the attach recorded the wrong id (see `attachScript`),
-    /// and because the wrong window was real and had a tab, every raise
-    /// passed both checks, returned "ok", and `focus()` never reached the
-    /// fresh-attach fallback that would have corrected it. The bad entry was
-    /// sticky for the life of the process, and the log line derived from the
-    /// same table agreed with it. So the raise asks the one question that
-    /// closes the class rather than the instance: does this window's name
-    /// still carry the attach command for THIS session? Terminal titles the
-    /// window with the command `do script` ran (`… tmux -L tb attach -d -t
-    /// tb-2894d1e0 …`), so the session name is in it, and a stranger's window
-    /// is a stranger's name. A mismatch is reported as not found, which is
-    /// the same answer as a closed window and takes the same path: forget
-    /// the id, attach fresh, which is always right. The cost of a profile
-    /// that leaves the command out of the title is one extra attach per
-    /// press; the cost of not checking was the wrong agent, silently.
-    static func raiseScript(windowId: Int, sessionName: String) -> String? {
-        guard isSessionName(sessionName) else { return nil }
-        return """
+    /// **Which agent the window shows is not asked here.** From 17 Sep to 9
+    /// Dec 2026 this script also required the window's name to carry the
+    /// agent's tmux session, because the name was the only evidence that the
+    /// recorded id was the right window. One window now shows every agent in
+    /// turn, and its name keeps the first. The evidence moved to tmux: the
+    /// caller raises only after `tmux list-clients` has listed the client
+    /// that was recorded with this id (`plan`).
+    static func raiseScript(windowId: Int) -> String {
+        """
             tell application "Terminal"
               if (exists window id \(windowId)) then
                 if (count of tabs of window id \(windowId)) > 0 then
-                  if (name of window id \(windowId)) contains "\(sessionName)" then
-                    set index of window id \(windowId) to 1
-                    activate
-                    return "ok"
-                  end if
-                  return "notfound|stranger"
+                  set index of window id \(windowId) to 1
+                  activate
+                  return "ok"
                 end if
               end if
               return "notfound"
@@ -256,102 +242,202 @@ public enum TerminalTabFocus {
             .trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Open a fresh window on this pane and remember which one it is.
+    // MARK: - The one window
+
+    /// A tmux client, as its server lists it. Only running clients are
+    /// listed, which is why this and not Terminal says whether the window is
+    /// alive.
+    struct Client: Equatable, Sendable {
+        let pid: Int
+        /// tmux's own name for the client. Passed back to tmux and nowhere
+        /// else.
+        let tty: String
+        let session: String
+    }
+
+    static let clientFormat = "#{client_pid}\t#{client_tty}\t#{client_session}"
+
+    /// Decode `tmux list-clients -F clientFormat`. A line that does not hold
+    /// the three fields is left out: half a client is not a client.
+    static func clients(from listing: String) -> [Client] {
+        listing.split(whereSeparator: \.isNewline).compactMap { line in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard fields.count == 3, let pid = Int(fields[0]),
+                  !fields[1].isEmpty, !fields[2].isEmpty else { return nil }
+            return Client(pid: pid, tty: String(fields[1]), session: String(fields[2]))
+        }
+    }
+
+    /// The clients on a server right now. Empty when tmux does not answer or
+    /// the server has none: both mean no window of ours can be reused, and
+    /// opening one is always right.
+    static func clients(socket: String?) -> [Client] {
+        guard case .success(let listing) = Tmux.run(
+            ["list-clients", "-F", clientFormat], socket: socket, timeout: 3)
+        else { return [] }
+        return clients(from: listing)
+    }
+
+    /// What it takes to show a session, decided from two facts: the window
+    /// this app recorded and the clients the server lists.
+    enum Plan: Equatable {
+        /// The recorded window is alive. Move its client to the session
+        /// first when it shows another one (`switchClient` is the client's
+        /// tmux name), detach every other client that shows the session,
+        /// then raise the window.
+        case reuse(windowId: Int, switchClient: String?, detach: [String])
+        /// No recorded window is alive. Open one.
+        case open
+    }
+
+    static func plan(for session: String, viewer: TerminalViewer.Record?,
+                     clients: [Client]) -> Plan {
+        // Alive means listed, by the pid written down when the window was
+        // opened. A record whose client is gone is a closed window.
+        guard let viewer, let ours = clients.first(where: { $0.pid == viewer.clientPid })
+        else { return .open }
+        // A second view onto one pane is never left behind: `attach -d` kept
+        // that true while every agent had its own window, and a window from
+        // that time can still be open on this session.
+        let others = clients.filter { $0.session == session && $0.pid != ours.pid }.map(\.tty)
+        return .reuse(windowId: viewer.windowId,
+                      switchClient: ours.session == session ? nil : ours.tty,
+                      detach: others)
+    }
+
+    /// The tmux half of showing a session in the window that is already
+    /// open. Returns the window to raise, or nil when a window must be
+    /// opened instead.
+    private static func reuseWindow(for pane: TmuxPaneAddress) -> Int? {
+        let viewer = TerminalViewer.current().flatMap { $0.socket == pane.socketName ? $0 : nil }
+        guard case .reuse(let windowId, let switchClient, let detach) = plan(
+            for: pane.sessionName, viewer: viewer, clients: clients(socket: pane.socketName))
+        else { return nil }
+        if let client = switchClient {
+            // The same resize an attach does first, for the same reason: the
+            // pane was made wide for this app's own reading, and
+            // `window-size manual` means nothing else resizes it.
+            Tmux.run(["resize-window", "-x", "\(humanAttachColumns)", "-y", "\(humanAttachRows)",
+                      "-t", pane.sessionName], socket: pane.socketName)
+            guard case .success = Tmux.run(
+                ["switch-client", "-c", client, "-t", pane.sessionName], socket: pane.socketName)
+            else { return nil }
+        }
+        for other in detach {
+            Tmux.run(["detach-client", "-t", other], socket: pane.socketName)
+        }
+        return windowId
+    }
+
+    /// Write down the window that was just opened and the client in it.
     ///
-    /// The single place an attach happens, so the launcher's two callers (a
-    /// pane that needs a human, `showPane`) record their window the same way
-    /// GO TO AGENT does and the next focus can raise it instead of opening a
-    /// second one.
-    @discardableResult
-    public static func attachFresh(pane: TmuxPaneAddress,
-                                   timeout: TimeInterval = 5) async -> Outcome {
+    /// `attach -d` detached every other client of the session, so the one
+    /// client the server lists on it is the one in the new window. It takes
+    /// Terminal a moment to start the shell and run the attach, so this
+    /// looks a few times. With no client found nothing is recorded, and the
+    /// next call opens a window again, which is right every time.
+    private static func recordOpened(windowId: Int, pane: TmuxPaneAddress) {
+        for _ in 0..<15 {
+            if let client = clients(socket: pane.socketName)
+                .first(where: { $0.session == pane.sessionName }) {
+                TerminalViewer.remember(TerminalViewer.Record(
+                    windowId: windowId, clientPid: client.pid, socket: pane.socketName))
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+    }
+
+    /// The script that opens a window on this pane, or the refusal to
+    /// build one.
+    private enum Opening {
+        case script(String)
+        case refused(Outcome)
+    }
+
+    private static func opening(for pane: TmuxPaneAddress) -> Opening {
         guard let binary = Tmux.resolveBinary() else {
-            return .failed("tmux binary not found")
+            return .refused(.failed("tmux binary not found"))
         }
         guard let script = attachScript(
             binary: binary, socket: pane.socketName,
             tmuxTmpDir: Tmux.socketDirectory.path, sessionName: pane.sessionName)
         else {
-            return .failed("refused to script an unexpected tmux session name: "
-                + "\(pane.sessionName)")
+            return .refused(.failed("refused to script an unexpected tmux session name: "
+                + "\(pane.sessionName)"))
+        }
+        return .script(script)
+    }
+
+    /// Show this pane in the one window: raise it, move it to this agent, or
+    /// open it.
+    ///
+    /// The single place a window is opened, so the launcher's two callers (a
+    /// pane that needs a human, `showPane`) use the same window GO TO AGENT
+    /// does.
+    ///
+    /// Never call from the main actor: tmux and the Apple event both block.
+    @discardableResult
+    public static func show(pane: TmuxPaneAddress, timeout: TimeInterval = 5) async -> Outcome {
+        if let windowId = await Task.detached(operation: { reuseWindow(for: pane) }).value {
+            let raised = outcome(
+                of: await AppleScript.run(script: raiseScript(windowId: windowId), timeout: timeout),
+                timeout: timeout)
+            // `.tabGone`: tmux listed the client and Terminal has no such
+            // window. The record is wrong, so it goes, and a fresh window is
+            // the same answer as never having had one.
+            if raised != .tabGone { return raised }
+            TerminalViewer.forget()
+        }
+        let script: String
+        switch opening(for: pane) {
+        case .script(let built): script = built
+        case .refused(let refusal): return refusal
         }
         let result = await AppleScript.run(script: script, timeout: timeout)
         if case .success(let out) = result, let id = windowId(fromAttach: out) {
-            TerminalWindows.remember(sessionName: pane.sessionName, windowId: id)
+            await Task.detached { recordOpened(windowId: id, pane: pane) }.value
         }
         return outcome(of: result, timeout: timeout)
     }
 
-    /// The same attach, run synchronously, for callers already off the main
-    /// actor and not in an async context — the launcher's trust-prompt watcher
-    /// and `showPane`. Both used to build the script themselves and drop the
-    /// window id on the floor, so the window they opened was unknown to the
-    /// next GO TO AGENT and got detached and reopened for no reason.
+    /// The same, run synchronously, for callers already off the main actor
+    /// and not in an async context: the launcher's trust-prompt watcher and
+    /// `showPane`.
     @discardableResult
-    public static func attachFreshSync(pane: TmuxPaneAddress) -> Outcome {
-        guard let binary = Tmux.resolveBinary() else {
-            return .failed("tmux binary not found")
+    public static func showSync(pane: TmuxPaneAddress) -> Outcome {
+        if let windowId = reuseWindow(for: pane) {
+            let raised = outcome(of: AppleScript.run(script: raiseScript(windowId: windowId)),
+                                 timeout: 5)
+            if raised != .tabGone { return raised }
+            TerminalViewer.forget()
         }
-        guard let script = attachScript(
-            binary: binary, socket: pane.socketName,
-            tmuxTmpDir: Tmux.socketDirectory.path, sessionName: pane.sessionName)
-        else {
-            return .failed("refused to script an unexpected tmux session name: "
-                + "\(pane.sessionName)")
+        let script: String
+        switch opening(for: pane) {
+        case .script(let built): script = built
+        case .refused(let refusal): return refusal
         }
         let result = AppleScript.run(script: script)
         if case .success(let out) = result, let id = windowId(fromAttach: out) {
-            TerminalWindows.remember(sessionName: pane.sessionName, windowId: id)
+            recordOpened(windowId: id, pane: pane)
         }
         return outcome(of: result, timeout: 5)
     }
 
-    /// Raise a remembered window, or say it is not ours any more. A name the
-    /// charset refuses cannot have been attached by us, so there is nothing
-    /// to raise and the answer is the same as a closed window.
-    static func raise(windowId: Int, sessionName: String,
-                      timeout: TimeInterval) async -> Outcome {
-        guard let script = raiseScript(windowId: windowId, sessionName: sessionName)
-        else { return .tabGone }
-        return outcome(of: await AppleScript.run(script: script, timeout: timeout),
-                       timeout: timeout)
-    }
-
     /// The same door for a pane addressed by NAME, on this app's socket: an
-    /// OpenCode agent's screen. Raise the window already attached to it if
-    /// it is still open, otherwise attach one (which detaches any other, so
-    /// there is never a second copy).
+    /// OpenCode agent's screen.
     public static func focus(tmuxSession name: String, timeout: TimeInterval = 5) async -> Outcome {
-        let pane = TmuxPaneAddress(socketName: Tmux.socketName, paneId: "", sessionName: name, paneTty: "")
-        if let known = TerminalWindows.windowId(for: name) {
-            let raised = await raise(windowId: known, sessionName: name, timeout: timeout)
-            if raised != .tabGone { return raised }
-            TerminalWindows.forget(sessionName: name)
-        }
-        return await attachFresh(pane: pane, timeout: timeout)
+        await show(pane: TmuxPaneAddress(socketName: Tmux.socketName, paneId: "",
+                                         sessionName: name, paneTty: ""),
+                   timeout: timeout)
     }
 
-
-    /// Never call from the main actor: the one Apple event still blocks for
-    /// up to `timeout` when Terminal is busy, and a main-thread block past
-    /// ~1 s trips the event-tap watchdog and silently kills the hotkeys.
+    /// Never call from the main actor: tmux and the one Apple event block
+    /// for up to `timeout` when Terminal is busy, and a main-thread block
+    /// past ~1 s trips the event-tap watchdog and silently kills the hotkeys.
     ///
-    /// Two steps, and neither of them looks at a tty:
-    ///
-    ///   1. **Raise the window we opened.** If this session has been focused
-    ///      before in this run of the app, `TerminalWindows` has Terminal's
-    ///      own window id for it. Raising by id cannot land on a corpse.
-    ///   2. **Otherwise open a fresh one.** `attach -d` detaches whatever
-    ///      client was there, so the old window closes itself, and the new
-    ///      window's id is recorded on the way past.
-    ///
-    /// What is gone is the tab walk that matched on tty. It could not work:
-    /// Terminal reports the stale tty of tabs whose shell has exited and macOS
-    /// recycles the numbers, so `/dev/ttys045` named five windows at once on
-    /// the machine this was found on, and the search returned the first — a
-    /// dead canary window — while reporting success. `tty` survives in the
-    /// signature only as the caller's way of naming a pane it already holds;
-    /// nothing matches on it any more.
+    /// `tty` survives in the signature only as the caller's way of naming a
+    /// pane it already holds. Nothing is matched against Terminal by it.
     public static func focus(tty: String, sessionId: String? = nil,
                              timeout: TimeInterval = 5) async -> Outcome {
         // Ask the session's own registry entry for its pane before inferring
@@ -361,23 +447,11 @@ public enum TerminalTabFocus {
         let resolved = sessionId.flatMap { TmuxOwnership.pane(forSessionId: $0, pid: nil) }
         guard let pane = resolved ?? TmuxOwnership.pane(forTty: tty) else {
             // No live tmux server owns this. There is no identity to address
-            // and nothing to attach to, and the tty search that used to stand
-            // in here answered with whichever dead tab sorted first. Callers
-            // reach this only for a session that was never moved under tmux;
-            // `AppDelegate.goToSession` transfers one before it ever calls in.
+            // and nothing to attach to. Callers reach this only for a session
+            // that was never moved under tmux; `AppDelegate.goToSession`
+            // transfers one before it ever calls in.
             return .failed("no tmux pane owns \(tty), so there is no window to open")
         }
-        if let known = TerminalWindows.windowId(for: pane.sessionName) {
-            let raised = await raise(windowId: known, sessionName: pane.sessionName,
-                                     timeout: timeout)
-            // `.tabGone` here means the window was closed by hand since we
-            // opened it, or — 17 Sep — that it is open but showing another
-            // agent. Forget it and open a fresh one, which is the same
-            // answer as never having known it. Any other outcome — raised, or
-            // a real Automation failure — is this call's answer.
-            if raised != .tabGone { return raised }
-            TerminalWindows.forget(sessionName: pane.sessionName)
-        }
-        return await attachFresh(pane: pane, timeout: timeout)
+        return await show(pane: pane, timeout: timeout)
     }
 }

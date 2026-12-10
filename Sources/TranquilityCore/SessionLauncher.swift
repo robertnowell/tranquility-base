@@ -1550,10 +1550,9 @@ public enum SessionLauncher {
                 + "but no window could be opened for it")
             return false
         }
-        // Through `attachFreshSync` rather than a hand-built script, so the
-        // window this opens is RECORDED and the next GO TO AGENT raises it
-        // instead of detaching it and opening another.
-        let opened = TerminalTabFocus.attachFreshSync(pane: pane)
+        // Through `showSync` rather than a hand-built script, so this uses
+        // the one window GO TO AGENT uses and does not open a second.
+        let opened = TerminalTabFocus.showSync(pane: pane)
         guard opened == .focused else {
             Self.trace?("showPane: \(pane.sessionName) on \(pane.paneTty) — \(why), "
                 + "but opening a window failed: \(opened)")
@@ -1669,7 +1668,7 @@ public enum SessionLauncher {
                         + "a start opens none, and Go to Agent opens it")
                     return
                 }
-                let opened = TerminalTabFocus.attachFreshSync(pane: pane)
+                let opened = TerminalTabFocus.showSync(pane: pane)
                 if opened != .focused {
                     Self.trace?("newSession: \(pane.sessionName) needed a human — opening a "
                         + "window failed: \(opened)")

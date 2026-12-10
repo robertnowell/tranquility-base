@@ -13,12 +13,15 @@ import TranquilityCore
 /// 2. a reply to an agent with no process starts it, the words arrive, and no
 ///    terminal window opens;
 /// 3. two taps on a stopped turn send the word "continue" one time;
-/// 4. Go to Agent opens a terminal window, and nothing before it did.
+/// 4. Go to Agent opens a terminal window, and nothing before it did;
+/// 5. Go to Agent on a second agent changes that one window to it, and no
+///    second window opens (ruled 9 Dec 2026).
 ///
 /// Isolated the way `CloneLiveDrill` is: its own support directory, so its
 /// own queue, launch receipts and tmux server. Terminal is the one thing it
-/// shares with the person: act 4 opens one window, and the drill closes it.
-/// It starts one real agent four times and sends three messages, so it costs
+/// shares with the person: acts 4 and 5 open one window and bring it to the
+/// front three times, and the drill closes it. It starts one real agent four
+/// times and a second one once, and sends three messages, so it costs
 /// model calls and is run by hand: `scripts/test-start-live.sh`.
 @MainActor
 enum StartLiveDrill {
@@ -266,24 +269,91 @@ enum StartLiveDrill {
                 try await windowsOnOurPanes() == 1
             }
             print("PASS Go to Agent opened one terminal window")
-            // Close what this drill opened. Ending the pane ends the attach
+
+            // 5. One window for every agent (ruled 9 Dec 2026). Go to Agent
+            // on a second agent changes the window that is open, and Go to
+            // Agent on the first changes it back.
+            guard let viewer = TerminalViewer.current() else {
+                throw Failure(message: "The window Go to Agent opened was not recorded")
+            }
+            func clientSessions() async -> [String] {
+                let listed = await Task.detached {
+                    Tmux.run(["list-clients", "-F", "#{client_session}"], socket: Tmux.socketName)
+                }.value
+                guard case .success(let text) = listed else { return [] }
+                return text.split(whereSeparator: \.isNewline).map(String.init)
+            }
+            func liveTerminalWindows() async throws -> Int {
+                let script = """
+                    tell application "Terminal"
+                      set found to 0
+                      repeat with w in windows
+                        try
+                          if (count of tabs of w) > 0 then set found to found + 1
+                        end try
+                      end repeat
+                      return found as text
+                    end tell
+                    """
+                guard case .success(let out) = await AppleScript.run(script: script, timeout: 10),
+                      let count = Int(out.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                    throw Failure(message: "Terminal did not answer the count of windows")
+                }
+                return count
+            }
+            let firstSessions = await clientSessions()
+            try require(firstSessions.count == 1, "one tmux client shows the first agent")
+            let firstPaneName = firstSessions[0]
+            let windowsWithOne = try await liveTerminalWindows()
+
+            let secondPane = try await Task.detached {
+                try SessionLauncher.launch(directory: directory, launch: HarnessLaunch(harness: harness)).get()
+            }.value
+            paneNames.insert(secondPane.sessionName)
+            let secondRegistered = await Task.detached {
+                LaunchGreeting.awaitRegistration(directory: directory, excluding: [id], matches: {
+                    $0.registryTmux?.hasPrefix(secondPane.sessionName + ":") == true
+                        && $0.registryTmux?.hasSuffix("." + secondPane.paneId) == true
+                })
+            }.value
+            guard let secondId = secondRegistered else {
+                throw Failure(message: "The second agent did not register")
+            }
+            print("SESSION \(secondId)")
+            try require(try await liveTerminalWindows() == windowsWithOne,
+                        "a second agent opened no terminal window")
+
+            delegate.goToSession(secondId)
+            try await wait(for: "the window to change to the second agent", seconds: 30) {
+                await clientSessions() == [secondPane.sessionName]
+            }
+            print("PASS Go to Agent on a second agent changed the window to it")
+            try require(TerminalViewer.current() == viewer, "it is the same window, with the same client")
+            try require(try await liveTerminalWindows() == windowsWithOne,
+                        "Go to Agent on a second agent opened no second window")
+
+            delegate.goToSession(id)
+            try await wait(for: "the window to change back to the first agent", seconds: 30) {
+                await clientSessions() == [firstPaneName]
+            }
+            print("PASS Go to Agent on the first agent changed the window back")
+            try require(try await liveTerminalWindows() == windowsWithOne,
+                        "two agents and three presses left one window")
+
+            // Close what this drill opened. Ending the panes ends the client
             // in the window; the window is then closed by its recorded id.
-            await notePanes()
-            let opened = paneNames.compactMap { TerminalWindows.windowId(for: $0) }
             _ = await Task.detached { Tmux.run(["kill-server"], socket: Tmux.socketName) }.value
             try await Task.sleep(nanoseconds: 1_500_000_000)
-            for windowId in opened {
-                _ = await AppleScript.run(script: """
-                    tell application "Terminal"
-                      if (exists window id \(windowId)) then
-                        if (count of tabs of window id \(windowId)) > 0 then
-                          if not busy of selected tab of window id \(windowId) then close window id \(windowId)
-                        end if
-                      end if
-                    end tell
-                    """, timeout: 10)
-            }
-            // The four acts are proven by now. This is the drill tidying up
+            _ = await AppleScript.run(script: """
+                tell application "Terminal"
+                  if (exists window id \(viewer.windowId)) then
+                    if (count of tabs of window id \(viewer.windowId)) > 0 then
+                      if not busy of selected tab of window id \(viewer.windowId) then close window id \(viewer.windowId)
+                    end if
+                  end if
+                end tell
+                """, timeout: 10)
+            // The five acts are proven by now. This is the drill tidying up
             // after itself, so a count that fails is a note, not a failure.
             if let left = try? await windowsOnOurPanes() {
                 print(left == 0 ? "PASS the drill closed the window it opened"

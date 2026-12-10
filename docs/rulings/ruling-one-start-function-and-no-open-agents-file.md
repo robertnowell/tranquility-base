@@ -244,6 +244,28 @@ Asked the same day and not built: "i would like to pen a new tab not a new
 window for every goto agent if possible". Terminal has no script command for
 a new tab (measured 18 Aug). See the still-not-ruled list.
 
+### Ruling 10: one window, and Go to Agent changes it
+
+Robert, 9 Dec 2026, asked "How does Go to Agent show an agent?" with three
+options (one window, a key press of Command-T, no change): "Sure, I guess. It
+seems fine." to the first.
+
+- This app keeps one Terminal window for agents. Go to Agent on an agent
+  changes that window to it (`tmux switch-client`) and raises it.
+- A window opens only when none is alive: the first time, or after the
+  person closed it.
+- Whether the window is alive is tmux's answer. The app records the window
+  id and the pid of the tmux client when it opens the window
+  (`TerminalViewer`), and `tmux list-clients` lists only clients that run.
+- A window from before this ruling stays until its agent is asked for or the
+  person closes it. It is not adopted, because this app did not record which
+  Terminal window it is.
+- No tty is matched against Terminal (the rule of 13 Sep stands).
+
+Measured 3 Dec 2026: the Terminal setting that opens new windows as tabs did
+not change a window that a script opens (three of three opened as windows).
+A key press of Command-T was refused on 18 Aug as brittle and is not built.
+
 ### One stopped turn gets one continue
 
 Found 2 Dec 2026 in the second live test, not ruled: five taps in seven
@@ -262,10 +284,6 @@ arrival (`ContinueTaps`).
 - Whether rows whose lamp is off fill a quiet panel up to 8 rows. The building
   session fills it, so the list always has a window to scroll.
 - Whether End Session should turn the lamp off, as built, or leave it on.
-- How Go to Agent opens a tab in place of a window. Terminal has no script
-  command for a new tab. The ways known: the Terminal setting that opens new
-  windows as tabs, a key press of Command-T through System Events (refused
-  18 Aug as brittle), or one window that changes to the agent asked for.
 - Whether a list older than 30 days draws without a search. It does not:
   search reaches every agent, and the list draws 30 days plus every lamp
   that is on.
