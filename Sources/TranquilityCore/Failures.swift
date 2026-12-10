@@ -108,6 +108,13 @@ public enum FailureKind: String, Codable, CaseIterable, Sendable {
     /// reached only app.log: a 15.6 MB report was refused 336 times over two
     /// hours, its agent never knew, and its Open Report showed the agent page.
     case pageRefused = "page_refused"
+    /// The five-second intake beat waited on something past its limit: the
+    /// agents probe, or the next announcement's text and voice (10 Dec 2026,
+    /// issue 833). The beat goes on without it, so nothing shows on the panel,
+    /// which is why it is recorded: the night it was found, one wait lasted
+    /// 11 h 50 min and the only trace was a log with no grid lines in it. The
+    /// reason names the stage and the seconds.
+    case beatStalled = "beat_stalled"
 }
 
 public struct Breadcrumb: Codable, Equatable, Sendable {
