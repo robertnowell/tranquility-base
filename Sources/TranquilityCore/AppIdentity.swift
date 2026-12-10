@@ -31,6 +31,31 @@ public enum AppIdentity {
         (Bundle.main.object(forInfoDictionaryKey: "TBUpdatesEnabled") as? Bool) ?? true
     }
 
+    /// Whether this build may point the Mac's agent rules at itself: the hook
+    /// paths in each harness's settings, the skills, the `hq` commands on
+    /// PATH. Those live in the home directory, and there is one set per Mac.
+    ///
+    /// A build with its own data directory has its own rules store too, since
+    /// the store sits inside that directory. Its launch reconcile then found
+    /// every link "wrong" and repaired it toward itself: on 9 Dec 2026 two
+    /// launches of the test build moved 10 hook paths and 17 links, and every
+    /// agent on the Mac ran a branch's rules until they were put back by hand
+    /// (#820). `bundle-test.sh --reset` deletes that directory, which would
+    /// have left all of them dangling. Isolation that covers what a build
+    /// reads and writes in its own directory has to cover what it writes
+    /// outside it as well.
+    ///
+    /// So: the test channel never owns them, and neither does any build whose
+    /// data directory is overridden, whatever its channel says.
+    public static func ownsAgentRules(
+        channel: AppChannel = channel,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if channel == .test { return false }
+        if let dir = environment["VOICE_DISPATCH_SUPPORT_DIR"], !dir.isEmpty { return false }
+        return true
+    }
+
     public static var databaseSchemaVersion: Int {
         (Bundle.main.object(forInfoDictionaryKey: "TBDatabaseSchemaVersion") as? Int) ?? 18
     }
