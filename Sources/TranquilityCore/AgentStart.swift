@@ -64,6 +64,9 @@ public enum AgentStart {
         case exited(lastScreen: String?)
         /// The start itself failed. `worthRetrying` is the launcher's own.
         case failed(message: String, worthRetrying: Bool, harness: String)
+        /// The saved account of the session refused the launch, in the
+        /// account's own sentence. Nothing in a terminal repairs it.
+        case account(reason: String, harness: String)
     }
 
     public enum Outcome: Sendable, Equatable {
@@ -115,6 +118,7 @@ public enum AgentStart {
                 case .liveElsewhere: return "it runs where this app has no control"
                 case .exited: return "the process exited without resuming"
                 case .failed(let message, _, _): return message
+                case .account(let reason, _): return reason
                 }
             }
         }
@@ -264,9 +268,17 @@ public enum AgentStart {
             // The process table could not be read. That is no proof of
             // anything, and it must never reach a person as a refusal.
             if error.scanUnreadable { return .unknown("the process table could not be read") }
-            return .refused(.failed(message: error.message, worthRetrying: error.worthRetrying,
-                                    harness: harness), cwd: cwd)
+            return .refused(refusal(error, harness: harness), cwd: cwd)
         }
+    }
+
+    /// A failure of the launcher as a refusal. One rule for both ways of
+    /// starting, so an account that refuses is never read as a failed launch.
+    private static func refusal(_ error: ScriptError, harness: String) -> Refusal {
+        error.accountRefused
+            ? .account(reason: error.message, harness: harness)
+            : .failed(message: error.message, worthRetrying: error.worthRetrying,
+                      harness: harness)
     }
 
     private static func attach(_ sessionId: String, in cwd: String, harness: String,
@@ -291,8 +303,7 @@ public enum AgentStart {
             return .refused(.exited(lastScreen: lastScreen), cwd: cwd)
         case .failure(let error):
             if error.scanUnreadable { return .unknown("the process table could not be read") }
-            return .refused(.failed(message: error.message, worthRetrying: error.worthRetrying,
-                                    harness: harness), cwd: cwd)
+            return .refused(refusal(error, harness: harness), cwd: cwd)
         case .success(.attached), .success(.stoppedOnPrompt):
             return .unknown("the attach answered twice")   // unreachable: both returned above
         }
@@ -365,6 +376,7 @@ extension AgentStart.Outcome {
                 return .refused(lastScreen.map { SessionLauncher.pointOfFailure(in: $0) }
                                 ?? "it exited without resuming")
             case .failed(let message, _, _): return .refused(message)
+            case .account(let reason, _): return .refused(reason)
             }
         }
     }

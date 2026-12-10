@@ -2411,6 +2411,17 @@ extension AppDelegate {
                         ?? "\(name) didn't start, and it left nothing on screen "
                             + "to explain why.")
                 }
+            case .account(let reason, let harness):
+                // The account's own sentence, on a card about this agent. No
+                // command for the clipboard: a terminal meets the same
+                // account. The kind stays `reviveFailed`, so the record of 10
+                // Dec and this one are one series.
+                Permissions.log("revive: refused \(short), its saved account: \(reason)")
+                Failures.report(.reviveFailed, reason: "revive failed: \(reason)",
+                                harness: harness, session: sessionId)
+                await MainActor.run {
+                    self.showAccountRefusal(reason, sessionId: sessionId, name: name)
+                }
             case .failed(let message, let worthRetrying, let harness):
                 Permissions.log("revive: failed \(short), \(message)")
                 Failures.report(.reviveFailed, reason: "revive failed: \(message)",
@@ -2428,13 +2439,25 @@ extension AppDelegate {
                 await MainActor.run {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(manual, forType: .string)
+                    // About this agent. With no `about`, the card on stage
+                    // was taken for the subject, and the sentence stood under
+                    // the name of the agent that card was for (10 Dec 2026).
                     self.hud.showResult(
                         "Couldn't open \(name) here. The command that starts it by hand "
                         + "is on your clipboard. Paste it in a terminal."
-                        + (worthRetrying ? " Or tap it again." : ""))
+                        + (worthRetrying ? " Or tap it again." : ""),
+                        about: (sessionId: sessionId, pid: nil, label: name))
                 }
             }
         }
+    }
+
+    /// The card for a start that the agent's saved account refused: about
+    /// that agent, with the account's own sentence. Its own function so the
+    /// launch drill shows the card the tap shows (`refusedStartDrill`).
+    func showAccountRefusal(_ reason: String, sessionId: String, name: String) {
+        hud.showResult("Couldn't start \(name). \(reason)",
+                       about: (sessionId: sessionId, pid: nil, label: name))
     }
 
     /// It launched and it is not answering. Show the pane and quote it,

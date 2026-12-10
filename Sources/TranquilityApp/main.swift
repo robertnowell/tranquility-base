@@ -2121,6 +2121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshIsCheapDrill()
             permissionSurfacesDrill()
             transcriptionNoSpeechDrill()
+            refusedStartDrill()
             hud.selfTest()
             // Before selfTestPendingSend: that one holds the panel for five more
             // seconds and releases the drill hold when it is done.

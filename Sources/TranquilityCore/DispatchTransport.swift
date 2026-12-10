@@ -385,11 +385,19 @@ public struct ScriptError: Error, Sendable, CustomStringConvertible {
     /// that sees only empty `alreadyRunning` reads a launch failure and
     /// shows a refusal card over a session nobody proved anything about.
     public let scanUnreadable: Bool
+    /// The saved account of the session refused the launch: its login could
+    /// not be verified, or it is signed in as somebody else. `message` holds
+    /// the account's own sentence. Its own flag because the remedy is in the
+    /// account and not in a terminal: on 10 Dec 2026 a tap on such an agent
+    /// answered with a command for the clipboard, four times, and the
+    /// sentence that named the cause reached the log only.
+    public let accountRefused: Bool
     public var description: String { message }
 
     public init(message: String, timedOut: Bool = false, worthRetrying: Bool = true,
                 alreadyRunning: [ResumeGuard.Holder] = [], duplicateResume: Bool = false,
-                scanUnreadable: Bool = false) {
+                scanUnreadable: Bool = false, accountRefused: Bool = false) {
+        self.accountRefused = accountRefused
         self.message = message
         self.timedOut = timedOut
         self.worthRetrying = worthRetrying
