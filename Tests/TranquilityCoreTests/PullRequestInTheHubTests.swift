@@ -127,6 +127,30 @@ final class PullRequestInTheHubTests: XCTestCase {
         XCTAssertEqual(GitHubPullRequests.cached(repo: repo, branch: "ui/grid")?.approvals, 2)
     }
 
+    /// The fetch is the test seam, and a test replaces it while lookups that
+    /// an earlier test started still run on the utility queue. Before 10 Dec
+    /// 2026 the read and the write took no lock, and the test process ended
+    /// with signal 11 inside `value(repo:branch:)`. On that code this test
+    /// ends the process and does not fail an assertion.
+    func testTheFetchCanBeReplacedWhileLookupsRun() {
+        let cache = GitHubPullRequests.Cache(maxAge: 0)
+        let replaced = expectation(description: "the fetch was replaced 100,000 times")
+        DispatchQueue.global().async {
+            for _ in 0..<100_000 {
+                // A closure that holds an object, as a test's stub does. The
+                // old fetch is released at each write, and that release is
+                // what the unlocked read lost to.
+                let calls = Counter()
+                cache.fetch = { _, _ in calls.bump(); return nil }
+            }
+            replaced.fulfill()
+        }
+        for turn in 0..<100_000 {
+            XCTAssertNil(cache.value(repo: "owner/name", branch: "branch-\(turn % 64)"))
+        }
+        wait(for: [replaced], timeout: 60)
+    }
+
     /// Once warm, the row is there — and one branch is asked about once, not
     /// once per turn that shares it.
     func testAWarmSnapshotAnswersAndAsksOnce() {
