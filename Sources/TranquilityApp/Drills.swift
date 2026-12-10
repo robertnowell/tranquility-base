@@ -659,6 +659,34 @@ extension StatusHUD {
     /// the clipboard takes, then the keyboard borrowed by a press and given
     /// back by everything that should give it back. A private pasteboard, so
     /// the drill never reads or clobbers the clipboard.
+    /// A picture of the card as the drill has it, when asked for one:
+    /// `--drill-snapshots=<folder>` on the command line. The panel's
+    /// evidence is what it draws, and a drill is the one place the card can
+    /// be put into a state (a wrapped line, a restored draft) without a
+    /// person's hands. Nothing is written without the argument. The frame
+    /// the panel last asked for is applied first, without the animation, so
+    /// the picture is the settled card and not a frame of the resize.
+    func drillSnapshot(_ panel: NSPanel, named name: String) {
+        let flag = "--drill-snapshots="
+        // The surface, not the window's content view: that one is the glass,
+        // and glass draws into a picture as a blank sheet.
+        guard let arg = CommandLine.arguments.first(where: { $0.hasPrefix(flag) }),
+              let view = surfaceView ?? panel.contentView else { return }
+        let folder = String(arg.dropFirst(flag.count))
+        guard !folder.isEmpty else { return }
+        if let height = intendedHeight, abs(panel.frame.height - height) > 0.5 {
+            var frame = panel.frame
+            frame.origin.y -= height - frame.height
+            frame.size.height = height
+            panel.setFrame(frame, display: true)
+        }
+        view.layoutSubtreeIfNeeded()
+        guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: image)
+        let url = URL(fileURLWithPath: folder).appendingPathComponent("card-\(name).png")
+        try? image.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
     func cardPasteDrill() {
         let priorTarget = replyTargetForDrop
         let priorStaged = stagedFragments
@@ -885,6 +913,49 @@ extension StatusHUD {
         if let letterA { panel.sendEvent(letterA) }
         let keyAfterRestoreAppends = trayRow.compose.stringValue == "aa"
         flushDraftSaveForTesting()
+        // The line wraps (9 Dec, #816). 160 more keys, a space after every
+        // seventh, typed into the live line: the words wrap at the line's
+        // width, the line grows by whole lines, its editor grows with it so
+        // the last word is in view, the panel is asked for exactly that much
+        // more height, the row keeps its width, and every key is still
+        // there. Emptied, the line and the panel go back to where they were.
+        panel.contentView?.layoutSubtreeIfNeeded()
+        drillSnapshot(panel, named: "typed-line-one")
+        let oneLine = trayRow.compose.frame.height
+        let rowWidthBefore = trayRow.composeRow.frame.width
+        let askedBefore = intendedHeight ?? panel.frame.height
+        let letterW = key("w", code: 13), space = key(" ", code: 49)
+        for i in 0..<160 {
+            if let event = (i % 8 == 7 ? space : letterW) { panel.sendEvent(event) }
+        }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let typedLong = trayRow.compose.stringValue
+        let wrappedLines = min(trayRow.composeLines(for: typedLong), TrayRowView.composeLineLimit)
+        let grewBy = trayRow.compose.frame.height - oneLine
+        let longLineWraps = wrappedLines >= 3 && grewBy >= CGFloat(wrappedLines - 1) * 12
+        let wrapKeepsEveryKey = typedLong.count == 162 && typedLong.hasPrefix("aawwwwwww ")
+        let wrapKeepsTheWidth = abs(trayRow.composeRow.frame.width - rowWidthBefore) < 0.5
+            && abs(rowWidthBefore - TrayRowView.composeRowWidth) < 0.5
+        let wrapEditor = trayRow.compose.currentEditor() as? NSTextView
+        let lastWordInView: Bool = {
+            guard let wrapEditor, let layout = wrapEditor.layoutManager,
+                  let container = wrapEditor.textContainer else { return false }
+            layout.ensureLayout(for: container)
+            let used = layout.usedRect(for: container)
+            return used.height <= wrapEditor.frame.height + 1
+                && wrapEditor.frame.height <= trayRow.compose.frame.height + 1
+                && used.height >= CGFloat(wrappedLines - 1) * 12
+        }()
+        let panelAskedForTheLines = abs(((intendedHeight ?? 0) - askedBefore) - grewBy) < 1.5
+        drillSnapshot(panel, named: "typed-line-wrapped")
+        flushDraftSaveForTesting()
+        trayRow.compose.stringValue = "aa"
+        (trayRow.compose.currentEditor() as? NSTextView)?.string = "aa"
+        trayRow.fitComposeHeight()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let emptiedLineShrinksBack = abs(trayRow.compose.frame.height - oneLine) < 0.5
+            && abs((intendedHeight ?? 0) - askedBefore) < 1.5
+        trayRow.settleCaretForTesting()
         trayRow.clearComposed(); noteDraftCleared()
         let sentClearsTheDraft = kept["A"] == nil
         onDraftChanged = savedOnDraft; draftFor = savedDraftFor
@@ -973,6 +1044,12 @@ extension StatusHUD {
             ("clickedLineIsNotSelected", clickedLineIsNotSelected),
             ("keyAfterClickAppends", keyAfterClickAppends),
             ("caretCanBeSeen", caretCanBeSeen),
+            ("longLineWraps", longLineWraps),
+            ("wrapKeepsEveryKey", wrapKeepsEveryKey),
+            ("wrapKeepsTheWidth", wrapKeepsTheWidth),
+            ("lastWordInView", lastWordInView),
+            ("panelAskedForTheLines", panelAskedForTheLines),
+            ("emptiedLineShrinksBack", emptiedLineShrinksBack),
             ("sentClearsTheDraft", sentClearsTheDraft),
             ("releasedPastesNothing", releasedPastesNothing),
             ("escapeReleases", escapeReleases && escapeReleasesAgain),
