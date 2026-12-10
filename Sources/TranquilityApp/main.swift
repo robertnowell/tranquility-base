@@ -66,6 +66,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var intakeTimer: Timer?
     /// The intake beat, callable out of turn (a remote turn landing).
     var intakeBeat: (@Sendable () -> Void)?
+    /// One beat at a time, and a limit on the wait for the next announcement
+    /// (issue 833: 8,519 beats queued behind one wait and froze the app).
+    let beatGate = BeatGate()
+    let preparation = BoundedWork()
+    /// The longest a beat waits for the next announcement before it paints.
+    /// A summary may take 45 s and a voice clip 20 s, so 60 s is past every
+    /// wait that is going to end well.
+    static let prepareLimitDefault: Duration = .seconds(60)
+    var prepareLimit: Duration = AppDelegate.prepareLimitDefault
+    /// The `beatPileUp` drill holds the preparation open through this.
+    var prepareForDrill: (@Sendable () async -> Void)?
+    /// Grid passes since launch. A count, so a drill reads its own delta.
+    var gridPasses = 0
     var inFlightTimer: Timer?
     var utteranceWasInFlight = false
     let onboarding = OnboardingWindow()
@@ -905,6 +918,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let beat: @Sendable () -> Void = { [weak self] in
             Task { @MainActor in
                 guard let self, let coordinator = self.coordinator else { return }
+                // One beat at a time (issue 833). A beat that is waiting is
+                // still waiting when the next tick comes, and before 10 Dec
+                // each tick queued another whole beat behind it. This tick
+                // leaves a mark and goes: the running beat runs once more when
+                // it ends, so a turn that landed meanwhile is not kept for the
+                // next timer tick.
+                guard self.beatGate.begin() else {
+                    if let stall = self.beatGate.stalled(longerThan: 120) {
+                        Permissions.log("beat: \(stall.seconds) s in \(stall.stage); ticks are waiting behind it")
+                        Failures.report(.beatStalled,
+                            reason: "the intake beat has been in \(stall.stage) for \(stall.seconds) s")
+                    }
+                    return
+                }
+                defer { if self.beatGate.end() { self.intakeBeat?() } }
                 // A dead tap is a mic that cannot be closed and gestures that
                 // vanish without a log line. Five seconds is the longest that
                 // state gets to exist.
@@ -939,6 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // subprocess; called synchronously from the main actor it froze the
                 // UI on every tick and every press — which also risks the CGEvent
                 // tap timing out, and a timed-out tap is dropped keystrokes.
+                self.beatGate.enter("the agents probe")
                 await Task.detached { _ = ClaudeAgentsCLI().sessions() }.value
                 // And the disk scan, for the same reason one layer over: the
                 // grid must never walk the archive on the main thread, and a
@@ -965,7 +994,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // The prefetch takes the overlay too: without it the app pays
                 // for a summary and a voice render on the session you are
                 // mid-reply to, for an announcement that must not play.
-                try? await coordinator.prepareNext(excluding: self.delivering)
+                //
+                // Waited for, so a press finds the text and the voice ready,
+                // but not for ever (issue 833). Past the limit the beat goes
+                // on and paints. The work keeps its place until it ends, and
+                // while it does, later beats start no second copy and wait for
+                // nothing: one stalled preparation costs one wait.
+                self.beatGate.enter("preparing the next announcement")
+                let overlay = self.delivering
+                let heldByDrill = self.prepareForDrill
+                let prepared = await self.preparation.run(atMost: self.prepareLimit) {
+                    if let heldByDrill { await heldByDrill(); return }
+                    try? await coordinator.prepareNext(excluding: overlay)
+                }
+                if case let .stillRunning(seconds, news) = prepared, news {
+                    Permissions.log("beat: the next announcement was not ready after "
+                        + "\(seconds) s; painting without it")
+                    Failures.report(.beatStalled,
+                        reason: "the next announcement was not prepared after \(seconds) s")
+                }
+                self.beatGate.enter("the grid pass")
                 // Then the text for every other waiting row, so a click on
                 // any of them opens at once. NOT awaited: the repaint below
                 // must not wait behind six model calls.
@@ -2122,6 +2170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             permissionSurfacesDrill()
             transcriptionNoSpeechDrill()
             refusedStartDrill()
+            beatPileUpDrill()
             hud.selfTest()
             // Before selfTestPendingSend: that one holds the panel for five more
             // seconds and releases the drill hold when it is done.
