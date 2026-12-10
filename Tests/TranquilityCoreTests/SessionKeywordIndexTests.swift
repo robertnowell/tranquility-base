@@ -281,6 +281,38 @@ final class SessionKeywordIndexTests: XCTestCase {
         XCTAssertTrue(try index.search("summaryneedle").isEmpty)
     }
 
+    func testWorkingFilesAreNotReportsAndAFileThatIsNotTextIsReadOnce() async throws {
+        let dir = try folder()
+        let hub = dir.appendingPathComponent("hub")
+        for sub in ["scratch/probe", "_drafts", "notes"] {
+            try FileManager.default.createDirectory(at: hub.appendingPathComponent(sub),
+                                                    withIntermediateDirectories: true)
+        }
+        func page(_ word: String, at path: String) throws {
+            try "<html><body>\(word)</body></html>"
+                .write(to: hub.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        }
+        try page("fetchedneedle", at: "scratch/probe/download.html")
+        try page("draftneedle", at: "_drafts/draft.html")
+        try page("keptneedle", at: "notes/kept.html")
+        try page("heldneedle", at: "notes/_held.html")
+        // The first bytes of a gzip file, which is not text in any encoding.
+        try Data([0x1f, 0x8b, 0x08, 0x00, 0xff, 0xfe]).write(to: hub.appendingPathComponent("saved.html"))
+        let source = Source(id: "s", title: "Agent", activity: now, transcripts: [],
+                            reportDirectories: [hub])
+        let index = SessionKeywordIndex()
+        let first = try await index.refresh(sources: [source])
+        XCTAssertEqual(first.unreadableSources, 0, "a file that is not text is not a fault")
+        XCTAssertEqual(try index.search("keptneedle").map(\.id), ["s"],
+                       "a page in an ordinary folder is still a report")
+        for needle in ["fetchedneedle", "draftneedle", "heldneedle"] {
+            XCTAssertTrue(try index.search(needle).isEmpty, needle)
+        }
+        let second = try await index.refresh(sources: [source])
+        XCTAssertEqual(second.filesRead, 0, "nothing changed, so nothing is read again")
+        XCTAssertEqual(second.unreadableSources, 0)
+    }
+
     func testSomethingSaidStandsForAnAgentBeforeAPageAboutIt() async throws {
         let dir = try folder()
         let reports = dir.appendingPathComponent("pages")
