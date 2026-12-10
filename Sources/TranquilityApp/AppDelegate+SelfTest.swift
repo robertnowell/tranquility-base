@@ -14,7 +14,99 @@ final class Counter: @unchecked Sendable {
     var value: Int { lock.lock(); defer { lock.unlock() }; return count }
 }
 
+/// Holds the beat's preparation open for the `beatPileUp` drill, and counts
+/// how many copies of the work came to wait on it.
+final class DrillHold: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var open = false
+    private var arrivals = 0
+    var entered: Int { lock.lock(); defer { lock.unlock() }; return arrivals }
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            arrivals += 1
+            if open { lock.unlock(); continuation.resume(); return }
+            waiters.append(continuation)
+            lock.unlock()
+        }
+    }
+    func release() {
+        lock.lock()
+        open = true
+        let waiting = waiters
+        waiters = []
+        lock.unlock()
+        waiting.forEach { $0.resume() }
+    }
+}
+
 extension AppDelegate {
+    // MARK: - The beat does not pile up (issue 833)
+
+    /// The night of 10 Dec, in three seconds, on the real beat.
+    ///
+    /// One wait in the beat lasted 11 h 50 min. Each five-second tick queued
+    /// another whole beat behind it, 8,519 of them, and when the wait ended
+    /// every one ran a grid pass on the main thread: 97 seconds with no
+    /// answer, and a force quit.
+    ///
+    /// The drill holds the beat's preparation open, fires 200 ticks through
+    /// the app's own `intakeBeat`, and counts grid passes: while the work is
+    /// held, and after it is let go. Counts of this drill's own making, not a
+    /// flag: the five-second timer runs through the drill as it always does.
+    func beatPileUpDrill() {
+        guard let beat = intakeBeat else {
+            SelfTest.skipped("beatPileUp", because: "the intake beat is not set up")
+            return
+        }
+        SelfTest.expectLate("beatPileUp")
+        let hold = DrillHold()
+        let ticks = 200
+        prepareForDrill = { await hold.wait() }
+        prepareLimit = .milliseconds(500)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.prepareForDrill = nil
+                self.prepareLimit = AppDelegate.prepareLimitDefault
+                hold.release()
+            }
+            // The hold has to be the work in flight before the ticks mean
+            // anything. A real preparation may be running at launch, and a
+            // beat that finds it running starts nothing, so ask again until
+            // the hold is reached. Fifteen seconds: the agents probe ahead of
+            // it is allowed eight.
+            beat()
+            var reached = false
+            for attempt in 0..<300 where !reached {
+                try? await Task.sleep(for: .milliseconds(50))
+                reached = hold.entered > 0
+                if !reached, attempt % 40 == 39 { beat() }
+            }
+            guard reached else {
+                SelfTest.report("beatPileUp", [("theHoldWasReached", false)])
+                return
+            }
+            let before = self.gridPasses
+            for _ in 0..<ticks { beat() }
+            try? await Task.sleep(for: .milliseconds(1200))
+            let whileHeld = self.gridPasses - before
+            let copies = hold.entered
+            hold.release()
+            try? await Task.sleep(for: .milliseconds(1200))
+            let afterRelease = self.gridPasses - before - whileHeld
+            SelfTest.report("beatPileUp", [
+                ("gridPaintsWhileTheWorkIsHeld", whileHeld >= 1),
+                ("ticksDoNotQueuePasses", whileHeld <= 6),
+                ("theWorkWasStartedOnce", copies == 1),
+                ("releaseStartsNoBurst", afterRelease <= 6),
+            ])
+            Permissions.log("beatPileUp: ticks=\(ticks) passesWhileHeld=\(whileHeld) "
+                + "passesAfterRelease=\(afterRelease) copiesOfTheWork=\(copies)")
+        }
+    }
+
     // MARK: - Slow transcription (sanctioned change: open issue #4)
 
     /// Cancel from the transcribing panel: drop the attempt and return to idle.

@@ -21,6 +21,7 @@ enum SelfTest {
     /// `checks` are (name, didPass) — each already normalised so `true` is the
     /// desired outcome. Write `("notSent", !sent)`, never `("sent", sent)`.
     static func report(_ name: String, _ checks: [(String, Bool)]) {
+        late.arrived(name)
         let failed = checks.filter { !$0.1 }.map(\.0)
         let verdict = failed.isEmpty ? "PASS" : "FAIL(\(failed.joined(separator: ",")))"
         let fields = checks.map { "\($0.0)=\($0.1)" }.joined(separator: " ")
@@ -36,7 +37,23 @@ enum SelfTest {
     /// A self-test that could not run is not a self-test that passed. Recorded
     /// distinctly so a permanently-skipped drill cannot masquerade as coverage.
     static func skipped(_ name: String, because reason: String) {
+        late.arrived(name)
         Permissions.log("selftest \(name): SKIP — \(reason)")
+    }
+
+    /// A drill that reports from its own task, after the synchronous slate,
+    /// says so here first. The slate's closing marker then waits for its
+    /// verdict, so the verdict is inside the slate the deploy check reads and
+    /// not a line after it that nobody counts.
+    static func expectLate(_ name: String) { late.expect(name) }
+
+    private static let late = LateVerdicts()
+    private final class LateVerdicts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var names: Set<String> = []
+        func expect(_ name: String) { lock.lock(); names.insert(name); lock.unlock() }
+        func arrived(_ name: String) { lock.lock(); names.remove(name); lock.unlock() }
+        var waiting: [String] { lock.lock(); defer { lock.unlock() }; return names.sorted() }
     }
 
     /// For the drills that report on a timer, seconds after the call that armed
@@ -66,7 +83,18 @@ enum SelfTest {
     /// one would let a run with zero drills look like a run with one.
     static let slateCompleteMarker = "selftest: slate complete"
 
-    static func slateComplete() {
+    static func slateComplete(halfSecondsWaited: Int = 0) {
+        // A late drill gets twelve seconds past the marker's own time. One
+        // that has still said nothing is a SKIP with its reason, never
+        // silence, and never a slate that does not end.
+        let owed = late.waiting
+        if !owed.isEmpty, halfSecondsWaited < 24 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                slateComplete(halfSecondsWaited: halfSecondsWaited + 1)
+            }
+            return
+        }
+        for name in owed { skipped(name, because: "no verdict twelve seconds after the slate") }
         Permissions.log(slateCompleteMarker)
         // Every verdict on disk before the marker is answered for. Writes are
         // asynchronous now (Permissions.logQueue), and check-selftests.sh reads

@@ -117,6 +117,7 @@ extension AppDelegate {
     /// and they are enough because the bands only ever READ those two.
     func sessionRowsNow() -> [SessionRow] {
         guard let coordinator else { return [] }
+        gridPasses += 1
 
         // Codex's own thread names, one read per repaint. A LIVE Codex session
         // never reaches the disk band, which is why two working sessions both
