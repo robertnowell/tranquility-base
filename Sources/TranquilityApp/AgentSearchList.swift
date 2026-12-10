@@ -611,6 +611,13 @@ final class AgentSearchList: NSView {
 
     func beginFiltering() { window?.makeFirstResponder(filterField.input) }
 
+    /// Whether a key typed now goes into the field: the window's first
+    /// responder is the editor of this field.
+    var fieldHasTheKeyboardForTesting: Bool {
+        guard let editor = filterField.input.currentEditor() else { return false }
+        return window?.firstResponder === editor
+    }
+
     /// What the caret is actually painted with, read back from the live field
     /// editor rather than from the constant that set it — the drill's job is to
     /// catch AppKit handing back its own accent, which a constant cannot see.
