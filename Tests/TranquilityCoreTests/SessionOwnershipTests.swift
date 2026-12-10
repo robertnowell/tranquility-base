@@ -597,6 +597,7 @@ final class OwnershipDoesNotInventAStatusTests: XCTestCase {
             activity: .working, observedAt: Date(), modifiedAt: Date())
         let lamp = GridAssembler.lampAndReason(
             for: evidence, sessionId: "01a05dc7", live: live, isInFlight: false)
-        XCTAssertEqual(lamp.lamp, .running)
+        // Quiet, on the process's word. Quiet draws green since 30 Nov 2026.
+        XCTAssertEqual(lamp.lamp, .ready)
     }
 }

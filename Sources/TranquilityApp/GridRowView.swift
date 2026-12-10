@@ -102,7 +102,7 @@ final class GridRowView: NSControl, NSTextFieldDelegate {
         // have heard it, and a gone row is a grey socket, a different colour
         // entirely. It is also the oldest unread idiom there is — a solid dot
         // that hollows out once you have looked.
-        let hollow = item.read == .opened && item.lamp.asksForYou
+        let hollow = item.hollowLamp
         lampLayer = lamp.layer
         lamp.layer?.backgroundColor = hollow ? NSColor.clear.cgColor : item.lamp.fill.cgColor
         lamp.layer?.cornerRadius = Lamp.diameter / 2
@@ -348,7 +348,10 @@ final class GridRowView: NSControl, NSTextFieldDelegate {
     /// pointer feedback rather than as a state; if it ever reads as ambiguous,
     /// the answer is an underline — a shape rather than a tier, which is what
     /// the card title already does at the top of the ramp.
+    private(set) var isHovered = false
+
     func setHovered(_ on: Bool) {
+        isHovered = on
         let color = on ? StateLegend.hovered(restingName) : restingName
         nameLabel.textColor = color
         Self.paintName(nameLabel, color: color)

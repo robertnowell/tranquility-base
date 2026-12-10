@@ -49,7 +49,7 @@ final class UpdateReadinessTests: XCTestCase {
     /// Faces a person is reading. Nothing durable is lost, but the panel would
     /// vanish mid-read, so they hold too.
     func testReadableFacesBlock() {
-        for state: PanelState in [.result, .receipt, .settings, .pastAgents] {
+        for state: PanelState in [.result, .receipt, .settings, .searching] {
             XCTAssertEqual(
                 UpdateReadiness.block(panel: state, inFlightUtterances: 0), .panelEngaged,
                 "\(state.name) is on screen and being read")
@@ -268,7 +268,7 @@ final class UpdateReadinessTests: XCTestCase {
     /// A click on Install and Relaunch is the person saying now: a card being
     /// read or spoken no longer holds it, but captured audio still does.
     func testAClickInstallsUnderACardButNeverOverAudio() {
-        for panel: PanelState in [.speaking(eventId: nil), .preparing, .result, .receipt, .settings, .pastAgents] {
+        for panel: PanelState in [.speaking(eventId: nil), .preparing, .result, .receipt, .settings, .searching] {
             XCTAssertNotNil(UpdateReadiness.block(panel: panel, inFlightUtterances: 0))
             XCTAssertNil(UpdateReadiness.block(panel: panel, inFlightUtterances: 0, userAsked: true))
         }

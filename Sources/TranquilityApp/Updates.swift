@@ -80,10 +80,20 @@ final class Updates: NSObject {
             return
         }
         guard controller == nil else { return }
+        // No feed, no updater. A build run from the build directory has no
+        // Info.plist and so no feed, and Sparkle answers a start with no feed
+        // by putting up an alert: a modal on the main queue, which freezes
+        // every main-actor task behind it. Measured 30 Nov 2026 on two
+        // one-shot drills run beside the live app: the launch slate stopped
+        // at its fifth verdict, and a reply drill never reported. A bundle
+        // always carries the feed, so nothing changes for an installed app.
+        guard let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String else {
+            log("updates: feed <absent>; the updater is not started")
+            return
+        }
         controller = SPUStandardUpdaterController(
             startingUpdater: true, updaterDelegate: self, userDriverDelegate: nil)
-        let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String
-        log("updates: feed \(feed ?? "<absent>")")
+        log("updates: feed \(feed)")
         // Hourly, not daily (ruled 09 Sep). The plist carries the same value
         // for a fresh install; this line is for the copies already out there,
         // whose Sparkle defaults were written on first launch under the old

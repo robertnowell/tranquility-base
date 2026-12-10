@@ -115,7 +115,7 @@ final class RemoteRowsTests: XCTestCase {
         let url = URL(string: "https://crobot.example.test/tasks/a")!
         let out = rows(.init(agents: [remote("a", state: .working, url: url)]))
         XCTAssertEqual(SessionRow.action(for: out[0]), .openPage(url))
-        XCTAssertTrue(SessionRow.isLive(out[0]), "an agent you can open is an agent that exists")
+        XCTAssertTrue(SessionRow.hasDoor(out[0]), "an agent with a page can be opened")
     }
 
     /// A local `opencode serve` has no web page and no pane of ours. Offering
@@ -123,6 +123,8 @@ final class RemoteRowsTests: XCTestCase {
     func testAnAgentWithNeitherDoorOffersNothing() {
         let out = rows(.init(agents: [remote("a", state: .working, url: nil)]))
         XCTAssertEqual(SessionRow.action(for: out[0]), SessionRow.RowAction.none)
+        // Ruling 6, 30 Nov 2026: the one row that cannot be opened.
+        XCTAssertFalse(SessionRow.hasDoor(out[0]))
     }
 
     /// A served OpenCode agent's screen is a pane of ours with its TUI
