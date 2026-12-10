@@ -208,11 +208,43 @@ final class TrayLineField: NSTextField {
     var onPress: (() -> Void)?
     /// The panel is never key at rest, so every click on it is a first click.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    /// No `super`: arming puts the editor up and the caret is hidden by
-    /// ruling, so there is no caret to place. A tracking loop started on a
-    /// field that is about to hand off to its editor is one more thing to
-    /// go wrong.
+    /// No `super`: arming puts the editor up, and taking the keyboard puts
+    /// the caret after the last word (`becomeFirstResponder` below). A
+    /// tracking loop started on a field that is about to hand off to its
+    /// editor is one more thing to go wrong.
     override func mouseDown(with event: NSEvent) { onPress?() }
+
+    /// The caret: there, and quiet. Ruled 9 Dec 2026 ("a very subtle
+    /// cursor"), replacing the 15 Sep ruling that hid it ("it feels
+    /// distracting"). Hidden, nothing showed where the next letter would go,
+    /// and nothing showed that the whole draft was selected (below).
+    static let caretColor = StateLegend.Palette.muted.withAlphaComponent(0.6)
+
+    /// Taking the keyboard never selects the draft.
+    ///
+    /// A stock text field selects all of its text when it becomes first
+    /// responder, so that the next key replaces it. That is right for a
+    /// form and wrong for a line that holds a half-written message: every
+    /// way onto this line (a click on the card, a click on the line, a
+    /// printable key that opens it, a draft restored on arming) goes
+    /// through here, and each one left the draft selected with the caret
+    /// hidden. The next key erased it (9 Dec 2026, #815). So the insertion
+    /// point goes after the last word and nothing is selected, here, once,
+    /// rather than after each of the three calls that focus the line.
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { settleCaret() }
+        return took
+    }
+
+    /// The insertion point after the last word, nothing selected, the quiet
+    /// caret. No-op when the line has no editor.
+    func settleCaret() {
+        guard let editor = currentEditor() as? NSTextView else { return }
+        let end = (editor.string as NSString).length
+        editor.setSelectedRange(NSRange(location: end, length: 0))
+        editor.insertionPointColor = Self.caretColor
+    }
 }
 
 final class TrayLineCell: NSTextFieldCell {
@@ -264,12 +296,13 @@ final class TrayLineEditor: NSTextView {
 /// already handles by anchoring its top edge.
 final class TrayRowView: NSStackView, NSTextFieldDelegate {
     func controlTextDidChange(_ note: Notification) { onComposeChanged?(compose.stringValue) }
-    /// No blinking caret (ruled 15 Sep: "it feels distracting"). The line is
-    /// a quiet place words appear, not a text editor; the field editor is
-    /// asked to hide its insertion point the moment it arrives.
-    func controlTextDidBeginEditing(_ note: Notification) { hideCaret() }
-    func hideCaret() {
-        (compose.currentEditor() as? NSTextView)?.insertionPointColor = .clear
+    /// The caret is quiet, not hidden (ruled 9 Dec 2026; see
+    /// `TrayLineField.caretColor`). AppKit can hand the line a fresh editor,
+    /// so the colour is set again when editing begins. Only the colour: the
+    /// selection is the person's own by then.
+    func controlTextDidBeginEditing(_ note: Notification) { quietCaret() }
+    func quietCaret() {
+        (compose.currentEditor() as? NSTextView)?.insertionPointColor = TrayLineField.caretColor
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if selector == #selector(NSResponder.insertNewline(_:)) { onComposeReturn?(compose.stringValue); return true }

@@ -874,6 +874,17 @@ extension StatusHUD {
         releasePaste(because: "drill", repaint: true)
         armPaste(via: "drill")
         let draftComesBack = trayRow.compose.stringValue == "a" && trayRow.isComposeRowShown
+        // A draft that comes back is not selected (9 Dec, #815). A stock
+        // field selects all of its text when it takes the keyboard, so the
+        // next key replaced the draft: "a" then a key was "a", not "aa".
+        // The insertion point sits after the last word, with a caret that
+        // can be seen, and the key lands after it.
+        let lineEditor = trayRow.compose.currentEditor() as? NSTextView
+        let restoredDraftIsNotSelected = lineEditor?.selectedRange() == NSRange(location: 1, length: 0)
+        let caretCanBeSeen = (lineEditor?.insertionPointColor.alphaComponent ?? 0) > 0.3
+        if let letterA { panel.sendEvent(letterA) }
+        let keyAfterRestoreAppends = trayRow.compose.stringValue == "aa"
+        flushDraftSaveForTesting()
         trayRow.clearComposed(); noteDraftCleared()
         let sentClearsTheDraft = kept["A"] == nil
         onDraftChanged = savedOnDraft; draftFor = savedDraftFor
@@ -904,6 +915,18 @@ extension StatusHUD {
         if let commandV { panel.sendEvent(commandV) }
         let pasteAfterReturnIsAChip = received.count == beforeReturn + 1
             && trayRow.compose.stringValue == "words left on the line"
+        // And the click did not select those words: the next key joins them.
+        let wordsLeft = ("words left on the line" as NSString).length
+        let clickedLineIsNotSelected = (trayRow.compose.currentEditor() as? NSTextView)?
+            .selectedRange() == NSRange(location: wordsLeft, length: 0)
+        // The key schedules a draft save; it is run here against nothing, so
+        // the drill's words never reach the real store.
+        let draftHandler = onDraftChanged
+        onDraftChanged = { _, _ in }
+        if let letterA { panel.sendEvent(letterA) }
+        let keyAfterClickAppends = trayRow.compose.stringValue == "words left on the linea"
+        flushDraftSaveForTesting()
+        onDraftChanged = draftHandler
         trayRow.compose.stringValue = ""
         armPaste(via: "drill")
         showSearch(rows: [], searchable: [])
@@ -945,6 +968,11 @@ extension StatusHUD {
             ("pasteAfterReturnIsAChip", pasteAfterReturnIsAChip),
             ("draftIsKept", draftIsKept),
             ("draftComesBack", draftComesBack),
+            ("restoredDraftIsNotSelected", restoredDraftIsNotSelected),
+            ("keyAfterRestoreAppends", keyAfterRestoreAppends),
+            ("clickedLineIsNotSelected", clickedLineIsNotSelected),
+            ("keyAfterClickAppends", keyAfterClickAppends),
+            ("caretCanBeSeen", caretCanBeSeen),
             ("sentClearsTheDraft", sentClearsTheDraft),
             ("releasedPastesNothing", releasedPastesNothing),
             ("escapeReleases", escapeReleases && escapeReleasesAgain),
