@@ -495,6 +495,55 @@ final class GridRowsTests: XCTestCase {
         XCTAssertFalse(rows.first?.switchedOff == true)
     }
 
+    // MARK: - One conversation, one row, with no process (issue 826)
+
+    /// Two stored halves of one conversation, both lit, neither with a
+    /// process. Before ruling 7 a missing process hid the older half by
+    /// accident. The later half carries the conversation, so it is the row,
+    /// whichever half the store lists first.
+    func testTwoLitHalvesOfOneConversationDrawOneRow() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: claudePath)
+        for known in [[older, later], [later, older]] {
+            let rows = GridAssembler.rows(inputs(
+                known: known, switchedOn: [A, B],
+                evidence: { _, _ in self.finished() },
+                family: { _ in [self.A, self.B] })).rows
+            XCTAssertEqual(rows.map(\.id), [B], "A is B's earlier half, not a second agent")
+        }
+    }
+
+    /// The half with a process is the row. The lit half with none gives way.
+    func testALitHalfGivesWayToTheHalfWithAProcess() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: claudePath)
+        for known in [[older, later], [later, older]] {
+            let rows = GridAssembler.rows(inputs(
+                known: known, live: [A: live(A)], switchedOn: [A, B],
+                evidence: { _, _ in self.finished() },
+                family: { _ in [self.A, self.B] })).rows
+            XCTAssertEqual(rows.map(\.id), [A])
+        }
+    }
+
+    /// A later half that this band cannot draw does not take the row with it.
+    func testALaterHalfWithNoTranscriptLeavesTheRowToTheEarlierHalf() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: "/gone.jsonl")
+        let rows = GridAssembler.rows(inputs(
+            known: [older, later], switchedOn: [A, B],
+            evidence: { path, _ in path == self.claudePath ? self.finished() : nil },
+            family: { _ in [self.A, self.B] })).rows
+        XCTAssertEqual(rows.map(\.id), [A])
+    }
+
+    /// A later half whose lamp is off does not hide the lit one.
+    func testALaterHalfThatIsOffLeavesTheRowToTheLitHalf() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: claudePath)
+        let rows = GridAssembler.rows(inputs(
+            known: [older, later], switchedOn: [A],
+            evidence: { _, _ in self.finished() },
+            family: { _ in [self.A, self.B] })).rows
+        XCTAssertEqual(rows.map(\.id), [A])
+    }
+
     /// No process and no readable transcript is not an agent.
     func testAStoredAgentWithNeitherProcessNorTranscriptIsNotDrawn() {
         let rows = GridAssembler.rows(inputs(
