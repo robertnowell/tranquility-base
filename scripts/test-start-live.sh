@@ -6,12 +6,14 @@
 # again three ways: the door the open microphone calls, a reply, and two taps
 # on a stopped turn. Asserts what only a real launch can show: the process
 # starts, the words arrive, the word continue arrives one time, no start opens
-# a terminal window, and Go to Agent opens one.
+# a terminal window, Go to Agent opens one, and Go to Agent on a second agent
+# changes that one window in place of a second.
 #
 # Isolated: its own support directory, so its own queue and tmux server. It
 # shows one panel on screen while it runs. Go to Agent opens one Terminal
-# window, which the drill closes. It starts one real agent four times, so it
-# costs model calls; run by hand.
+# window and brings it to the front three times; the drill closes it. It
+# starts one real agent four times and a second one once, so it costs model
+# calls; run by hand.
 #
 # Usage: scripts/test-start-live.sh [--quiet]
 #   --quiet runs the microphone door only. It puts nothing on screen: no

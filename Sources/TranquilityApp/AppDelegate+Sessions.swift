@@ -2099,20 +2099,16 @@ extension AppDelegate {
             }
 
             let outcome = await TerminalTabFocus.focus(tty: tty, sessionId: sessionId)
-            // What was actually raised, not what we asked for. The old line
-            // printed the PANE tty while the script raised a Terminal tab it
-            // had found by a different tty entirely, so twelve wrong windows
-            // in a row logged as twelve successes and the record could not be
-            // used to tell a hit from a corpse (13 Sep). The window id here
-            // is only as honest as the raise that just used it: on 17 Sep the
-            // table held a stranger's id and four "focused … window 725"
-            // lines agreed with it. `TerminalTabFocus` now refuses to raise a
-            // window whose name does not carry this session, so an id that
-            // reaches this line has been checked against the window itself.
+            // What was shown, not what we asked for: the pane's tmux
+            // session, and the id of the one window this app shows agents
+            // in. The id is the recorded one (`TerminalViewer`), which a
+            // focus has just checked against tmux's own list of clients. On
+            // 17 Sep a table held a stranger's id and four "focused … window
+            // 725" lines agreed with it.
             let landedOn = TmuxOwnership.pane(forSessionId: sessionId, pid: nil)
                 .map { pane in
-                    TerminalWindows.windowId(for: pane.sessionName)
-                        .map { "\(pane.sessionName) in Terminal window \($0)" }
+                    TerminalViewer.current()
+                        .map { "\(pane.sessionName) in Terminal window \($0.windowId)" }
                         ?? pane.sessionName
                 } ?? tty
             await MainActor.run { [weak self] in
