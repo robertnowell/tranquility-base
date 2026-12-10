@@ -47,6 +47,7 @@ class SourceAuditTests(unittest.TestCase):
             "tests/test_hqpage.py",
             "tests/test_hqfigure.py",
             "tests/test_compat_comments.py",
+            "tests/test_hq_key.py",
         ):
             (self.repo / "scripts" / name).write_text(
                 "import os\nfrom pathlib import Path\n"
