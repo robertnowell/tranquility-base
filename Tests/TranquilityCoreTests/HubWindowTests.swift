@@ -307,6 +307,19 @@ final class HubWindowFindPrintTests: XCTestCase {
         return h
     }
 
+    /// Ask the find bar for its current words until it finds them, for up
+    /// to ten seconds. A find that misses changes nothing, so asking again
+    /// is the same question.
+    private func findsWithinTenSeconds(_ bar: HubFindBar) async throws -> Bool {
+        var found = await bar.find()
+        let deadline = Date().addingTimeInterval(10)
+        while !found, Date() < deadline {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            found = await bar.find()
+        }
+        return found
+    }
+
     func testFindSearchesThePageAndTheDocumentFrameAndSaysWhenItMisses() async throws {
         let h = try await loaded("""
         <html><body><p>alpha beta</p>
@@ -316,19 +329,17 @@ final class HubWindowFindPrintTests: XCTestCase {
         XCTAssertTrue(bar.isHidden)
         h.hubFind(nil)
         XCTAssertFalse(bar.isHidden)
+        // On a busy CI runner the page can arrive later than the half-second
+        // `loaded` waits, and the sandboxed frame later still. The frame
+        // failed PR 753's audit on 2 Oct 2026. The page itself failed two
+        // release runs on 9 Dec 2026 (commits 11070b9a and 0a7fad43), so
+        // those releases were not published. Poll each find, up to ten
+        // seconds, instead of trusting the wait.
         bar.field.stringValue = "beta"
-        let inPage = await bar.find()
-        XCTAssertTrue(inPage)
-        // The sandboxed frame loads after the page, and on a busy CI runner
-        // later than the half-second `loaded` waits (failed PR 753's audit,
-        // 2 Oct 2026). Poll the find itself, up to ten seconds, instead.
+        let inPage = try await findsWithinTenSeconds(bar)
+        XCTAssertTrue(inPage, "find reaches the page's own text")
         bar.field.stringValue = "gamma"
-        var inFrame = await bar.find()
-        let deadline = Date().addingTimeInterval(10)
-        while !inFrame, Date() < deadline {
-            try await Task.sleep(nanoseconds: 100_000_000)
-            inFrame = await bar.find()
-        }
+        let inFrame = try await findsWithinTenSeconds(bar)
         XCTAssertTrue(inFrame, "the document is a sandboxed frame; find reaches it")
         bar.field.stringValue = "nowhere-at-all"
         let miss = await bar.find()
