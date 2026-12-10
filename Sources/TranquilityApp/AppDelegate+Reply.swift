@@ -324,6 +324,8 @@ extension AppDelegate {
     /// card, so a refusal is said once, with the words kept.
     ///
     /// Off the main actor: the registry read and the start both block.
+    ///
+    /// Called by `beginCapture`, so the tap and the hold both reach it.
     func startWhileYouSpeak(_ destination: ReplyDestination) {
         guard case .session(let id) = destination else { return }
         // A remote agent runs somewhere else. Nothing on this Mac to start.
@@ -414,9 +416,19 @@ extension AppDelegate {
         return (id, live?.pid, tabDisplayName(for: target, live: live), target.cwd)
     }
 
-    /// Adopt a decided destination: paint it, and remember it for the send.
+    /// Adopt a decided destination: paint it, remember it for the send, and
+    /// start its process while you speak.
+    ///
+    /// The start lives here because this is the one function that every way
+    /// of opening the microphone calls. It was a line at the hold's call site
+    /// only, so the tap never started anything: on 9 Dec 2026 all 16 captures
+    /// since the release were taps, the start ran 0 times, and a reply to an
+    /// agent with no process waited 7 seconds after the send. A new way to
+    /// open the microphone gets the start by calling this, not by
+    /// remembering a second line.
     func beginCapture(to destination: ReplyDestination) {
         recordingDestination = destination
+        startWhileYouSpeak(destination)
         var started: [String: TrackValue] = ["capture_id": Track.hash(recorder.reserveCaptureID()), "face_before": .token(hud.state.name),
                                              "waiting": .int(waitingNow())]
         switch destination {
