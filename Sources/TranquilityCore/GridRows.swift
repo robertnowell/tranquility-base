@@ -425,7 +425,17 @@ public extension GridAssembler {
                 // lines put a sixteen-hour-old green row second on the panel).
                 lastActivity: evidence?.observedAt
                     ?? Date(timeIntervalSince1970: Double(event.createdAtMs) / 1000),
-                fault: blocked == nil ? stopped.flatMap(GridAssembler.amber(verdict:)) : nil)
+                // The fault of a blocked row, from the same rule and in the
+                // same words as bands 2, 3 and 4. This band gave a blocked
+                // row no fault until 10 Dec 2026. An agent at one prompt
+                // moves between this band and band 2 each time a turn of it
+                // is heard, so the fault left the row and came back, and
+                // `FaultWatch` filed one wait six times in five minutes
+                // (issue 828).
+                fault: (blocked.map {
+                    Verdict(state: .blocked, witness: .process,
+                            because: $0.reason, detail: $0.detail)
+                } ?? stopped).flatMap(GridAssembler.amber(verdict:)))
         }
 
         // BAND 2: sessions the store knows, with nothing waiting.

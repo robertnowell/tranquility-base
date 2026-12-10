@@ -179,6 +179,26 @@ final class GridRowsTests: XCTestCase {
                           "an amber row spends its column on why, like every other one")
     }
 
+    /// One wait is one failure record, whichever band draws the row (issue
+    /// 828). An agent at a prompt moves from the waiting band to band 2 when
+    /// its turn is heard. The fault must be equal in both, or `FaultWatch`
+    /// reads the move as a new fault and files the wait again.
+    func testABlockedRowCarriesOneFaultInTheWaitingBandAndInBandTwo() {
+        let process = [A: live(A, status: "waiting")]
+        let owed = GridAssembler.rows(inputs(waiting: [waiting(A)], live: process)).rows
+        let heard = GridAssembler.rows(inputs(known: [waiting(A)], live: process)).rows
+        XCTAssertEqual(owed.first?.fault?.kind, .agentWaiting,
+                       "the waiting band names the wait, as every other band does")
+        XCTAssertEqual(owed.first?.fault, heard.first?.fault,
+                       "the same wait has the same words in both bands")
+
+        var watch = FaultWatch()
+        _ = watch.observe([])
+        XCTAssertEqual(watch.observe(owed).count, 1, "the wait is filed when it begins")
+        XCTAssertEqual(watch.observe(heard).count, 0, "a heard turn does not file it again")
+        XCTAssertEqual(watch.observe(owed).count, 0, "and a new turn does not either")
+    }
+
     // MARK: - Band 2 and 3: live sessions
 
     /// Ruled 12 Aug: headless is headless whether it is running or not.
