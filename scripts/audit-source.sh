@@ -37,6 +37,7 @@ python3 scripts/tests/test_door_answers.py
 python3 scripts/tests/test_hqpage.py
 python3 scripts/tests/test_hqfigure.py
 python3 scripts/tests/test_compat_comments.py
+python3 scripts/tests/test_hq_key.py
 
 # Cheap, and it catches a class the panel's own drills cannot: a bare modifier
 # glyph in text a human reads. The existing drill guards ONE string; this

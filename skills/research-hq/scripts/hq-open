@@ -17,6 +17,40 @@ file, as before.
 """
 import json, os, subprocess, sys, time, urllib.request
 
+def hub_token():
+    """This Mac's hub key, or None. The same places, in the same order, as skills/bin/hq.
+
+    The app's own secrets file comes before the file the old connect script
+    wrote: Sign in writes the key there and nowhere else, so a Mac connected
+    through the app had no key this script could find, and it opened the page
+    without waiting for the hub to have it (found 9 Dec 2026).
+    """
+    env = os.environ.get("HQ_TOKEN", "").strip()
+    if env:
+        return env
+    support = os.environ.get("VOICE_DISPATCH_SUPPORT_DIR") or os.path.expanduser(
+        "~/Library/Application Support/VoiceDispatch")
+    try:
+        with open(os.path.join(support, "secrets.json")) as f:
+            held = (json.load(f).get("hub-token") or "").strip()
+        if held:
+            return held
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(
+            ["security", "find-generic-password", "-s", "voice-dispatch", "-a", "hub-token", "-w"],
+            capture_output=True, text=True, timeout=5)
+        if out.returncode == 0 and out.stdout.strip():
+            return out.stdout.strip()
+    except Exception:
+        pass
+    try:
+        with open(os.path.expanduser("~/Library/Application Support/hq/token")) as f:
+            return f.read().strip() or None
+    except Exception:
+        return None
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -38,11 +72,7 @@ def main():
     else:
         slug = tail[:-5] if tail.endswith(".html") else tail
         url = f"{base}/open?session={session}&slug={slug.replace('/', '-')}"
-    token = None
-    try:
-        token = open(os.path.expanduser("~/Library/Application Support/hq/token")).read().strip()
-    except Exception:
-        pass
+    token = hub_token()
     if token:
         deadline = time.time() + 45
         while time.time() < deadline:
