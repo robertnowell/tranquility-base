@@ -226,7 +226,12 @@ public enum SessionLauncher {
                 }
                 try account.installIntegration()
             }
-            catch { return .failure(ScriptError(message: error.localizedDescription)) }
+            // Not worth a second tap: the account answers the same way until
+            // somebody reconnects it.
+            catch {
+                return .failure(ScriptError(message: error.localizedDescription,
+                                            worthRetrying: false, accountRefused: true))
+            }
         }
         var command = launch.command
         if let account = launch.account {

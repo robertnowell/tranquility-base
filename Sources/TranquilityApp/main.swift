@@ -2169,6 +2169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             refreshIsCheapDrill()
             permissionSurfacesDrill()
             transcriptionNoSpeechDrill()
+            refusedStartDrill()
             beatPileUpDrill()
             hud.selfTest()
             // Before selfTestPendingSend: that one holds the panel for five more

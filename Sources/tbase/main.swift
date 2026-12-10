@@ -465,6 +465,10 @@ do {
             case .failed(let message, _, _):
                 print("failed — \(message)")
                 exit(3)
+            // A refusal, not a failure: the account answers the same way
+            // until somebody reconnects it.
+            case .account(let reason, _):
+                print("REFUSED — \(reason)")
             }
             exit(2)
         }

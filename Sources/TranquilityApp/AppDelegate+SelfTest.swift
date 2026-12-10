@@ -335,6 +335,37 @@ extension AppDelegate {
         }
     }
 
+    /// A start that the account refused says so on a card about that agent
+    /// (10 Dec 2026).
+    ///
+    /// A tap on an agent whose saved login could not be verified drew
+    /// "Couldn't open … The command that starts it by hand is on your
+    /// clipboard", under the name of the agent whose card was on stage
+    /// before. The reason reached the log only. The card now names the agent
+    /// that did not start and says the account's sentence.
+    func refusedStartDrill() {
+        let prior = Track.suppressed
+        Track.suppressed = true
+        defer { Track.suppressed = prior }
+        hud.endCapture(because: "reset refused-start drill")
+        _ = hud.showAnnouncement(
+            spoken: SpokenTextSanitizer().sanitize("The last message of the first agent."),
+            sessionId: "refused-start-first", pid: nil, project: "First agent", cwd: nil)
+        let reason = "Could not verify the saved login. Reconnect this account before launching."
+        showAccountRefusal(reason, sessionId: "refused-start-second", name: "Second agent")
+        hud.panel?.contentView?.layoutSubtreeIfNeeded()
+        let title = hud.titleLabel.stringValue
+        SelfTest.report("refusedStart", [
+            ("theCardIsAboutTheAgentThatDidNotStart",
+             hud.currentTarget?.sessionId == "refused-start-second"),
+            ("itsTitleNamesThatAgent", title.contains("Second agent")),
+            ("notTheAgentOfTheCardBefore", !title.contains("First agent")),
+            ("itSaysTheAccountsSentence", hud.face.body.contains(reason)),
+            ("itOffersNoCommandForATerminal", !hud.face.body.contains("clipboard")),
+        ])
+        hud.showIdle(rows: [])
+    }
+
     @discardableResult
     func transcriptionNoSpeechDrill() -> Bool {
         let prior = Track.suppressed

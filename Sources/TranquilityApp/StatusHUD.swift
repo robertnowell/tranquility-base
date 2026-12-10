@@ -2673,7 +2673,12 @@ final class StatusHUD: NSObject {
         // no face can take it away by omission.
         managerOrb.isHidden = !managerOn
         setupChecklist?.isHidden = true; setupScroll?.isHidden = true
-        searchList?.isHidden = true
+        // Not hidden while the search is open. AppKit takes the keyboard from
+        // a view that is hidden, and it does not give it back when the view
+        // is shown again. Each answer to a search paints the face again
+        // (`onFilterChanged`), so the field lost the keyboard after the first
+        // letter (reported 10 Dec 2026, from the release of pull request 798).
+        if case .searching = state {} else { searchList?.isHidden = true }
         searchBackButton?.isHidden = true
         settingsTabs?.isHidden = true
         harnessPicker?.isHidden = true

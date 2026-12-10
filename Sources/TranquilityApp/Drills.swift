@@ -522,6 +522,7 @@ extension StatusHUD {
         panel?.contentView?.layoutSubtreeIfNeeded()
         let entered: Bool = { if case .searching = state { return true }; return false }()
         let tookKeyboard = panel?.acceptsKey == true
+        let theFieldHasTheKeyboard = searchList.fieldHasTheKeyboardForTesting
         let theRowsStay = !waitingRows.isHidden && ids() == before && before.count == 2
         let theFieldIsUp = !searchList.isHidden && !searchList.showsResults
         let backInPlacardRow = searchBackButton?.isHidden == false
@@ -545,6 +546,9 @@ extension StatusHUD {
         searchList.filterForTesting("anything")
         panel?.contentView?.layoutSubtreeIfNeeded()
         let answersTakeTheRowsPlace = searchList.showsResults && waitingRows.isHidden
+        // The first letter paints the face again. The field must still hold
+        // the keyboard for the second letter.
+        let theFieldKeepsTheKeyboard = searchList.fieldHasTheKeyboardForTesting
         searchList.filterForTesting("")
         panel?.contentView?.layoutSubtreeIfNeeded()
         let clearingBringsTheRowsBack = !searchList.showsResults && !waitingRows.isHidden
@@ -570,6 +574,8 @@ extension StatusHUD {
             ("theRowsStayUnderAnEmptyField", theRowsStay),
             ("theFieldIsUp", theFieldIsUp),
             ("takesTheKeyboard", tookKeyboard),
+            ("theFieldHasTheKeyboard", theFieldHasTheKeyboard),
+            ("theFieldKeepsTheKeyboardAfterAnAnswer", theFieldKeepsTheKeyboard),
             ("givesTheKeyboardBack", panel?.acceptsKey == false),
             ("caretIsNotTheWorkingLamp", caretColour != StateLegend.Palette.working),
             ("caretComesFromThePalette", caretColour == StateLegend.Palette.ink),

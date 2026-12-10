@@ -153,6 +153,41 @@ final class AgentStartTests: XCTestCase {
         else { return XCTFail("an unreadable scan must not become a refusal") }
     }
 
+    /// 10 Dec 2026: the saved login of an agent's account could not be
+    /// verified. Four taps and one reply each got a failed launch, and the
+    /// tap answered with a command for the clipboard. The account's sentence
+    /// is the answer, for both ways of starting and for the reply.
+    func testAnAccountThatRefusesIsItsOwnRefusalWithTheAccountsSentence() {
+        let sentence = "Could not verify the saved login. Reconnect this account before launching."
+        let refused = ScriptError(message: sentence, worthRetrying: false, accountRefused: true)
+        let resumed = AgentStart.ensureRunning(
+            sessionId: id(), unasked: false,
+            witness: witness(row(id(), .gone), starts: Counter(), resume: .failure(refused)))
+        XCTAssertEqual(resumed, .refused(.account(reason: sentence, harness: claude), cwd: here))
+        XCTAssertEqual(resumed.reason, sentence)
+        guard case .refused(let said) = resumed.forReply else {
+            return XCTFail("the reply is refused with the reason")
+        }
+        XCTAssertEqual(said, sentence, "the reply's card says the account's sentence")
+
+        let other = id() + "-attached"
+        let attached = AgentStart.ensureRunning(
+            sessionId: other, unasked: false,
+            witness: witness(row(other, .gone, harness: codex), starts: Counter(),
+                             attach: .failure(refused)))
+        XCTAssertEqual(attached, .refused(.account(reason: sentence, harness: codex), cwd: here))
+    }
+
+    /// A launch that failed for another reason is still a failed launch.
+    func testALaunchThatFailsForAnotherReasonIsNotAnAccountRefusal() {
+        let failed = ScriptError(message: "tmux exited 1", worthRetrying: true)
+        XCTAssertEqual(AgentStart.ensureRunning(
+            sessionId: id(), unasked: false,
+            witness: witness(row(id(), .gone), starts: Counter(), resume: .failure(failed))),
+            .refused(.failed(message: "tmux exited 1", worthRetrying: true, harness: claude),
+                     cwd: here))
+    }
+
     func testTheGuardSaysWhichCaseAnEmptyHolderListIs() {
         XCTAssertTrue(ResumeGuard.Verdict.alreadyResuming([]) == .alreadyResuming([]))
         XCTAssertFalse(ResumeGuard.Verdict.inFlight == .alreadyResuming([]))
