@@ -6,6 +6,14 @@
     <description>Updates for Tranquility Base.</description>
     <language>en</language>
     <item>
+      <title>Version 0.3.1528</title>
+      <sparkle:version>1528</sparkle:version>
+      <sparkle:shortVersionString>0.3.1528</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Thu, 10 Dec 2026 02:52:23 +0000</pubDate>
+      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1528-a49bf33ce/TranquilityBase-0.3.1528.dmg" type="application/octet-stream" length="47940572" sparkle:edSignature="RzscacEHAAV5Sc63XDlBok+I5zzC49qKfAfRUEdr5lyxZIYy7R8ely0E8SphGwwG7fwVfXeV0u14rQdXpVrVBQ==" />
+    </item>
+    <item>
       <title>Version 0.3.1526</title>
       <sparkle:version>1526</sparkle:version>
       <sparkle:shortVersionString>0.3.1526</sparkle:shortVersionString>
@@ -77,16 +85,8 @@
       <pubDate>Thu, 12 Nov 2026 17:16:13 +0000</pubDate>
       <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1509-ca7312434/TranquilityBase-0.3.1509.dmg" type="application/octet-stream" length="46996469" sparkle:edSignature="a+ULORDb1BKc8g/nug95fBH4Q49N8n5dKwaQXbHDULw2VH+MYAF6wgiTpVe1P6dQvg5jACpSulN+Ow8K49dyCw==" />
     </item>
-    <item>
-      <title>Version 0.3.1508</title>
-      <sparkle:version>1508</sparkle:version>
-      <sparkle:shortVersionString>0.3.1508</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <pubDate>Thu, 12 Nov 2026 17:00:16 +0000</pubDate>
-      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1508-e3a2ca3b4/TranquilityBase-0.3.1508.dmg" type="application/octet-stream" length="46991099" sparkle:edSignature="sZF9Mc1dgL3Q6hcDvxu70MWHRvwKUfbUz+vtCWb5H746miYqdIyNW8YI6tsdpEw+9Dxld6gpZgH6oQ2fd2kCAA==" />
-    </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: XW5nDP8h1V+wir7qPOWfgHSd+wdv8Z/NDC4r19a+Thnf2lwPBuOrUDFjzldeZB4NKsQ8FxvtkDI306xcVX9yBw==
+edSignature: 9MANDtBjhtmaoMU4tGpAVxZw5KkQJr7DkKNN4YKJ490f0jVHxn5eegvtJq/QMbL2rI0Nj2Sgsxzb/eF01psbDQ==
 length: 6457
 -->
