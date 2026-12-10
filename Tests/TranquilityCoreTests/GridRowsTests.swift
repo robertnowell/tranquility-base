@@ -179,6 +179,26 @@ final class GridRowsTests: XCTestCase {
                           "an amber row spends its column on why, like every other one")
     }
 
+    /// One wait is one failure record, whichever band draws the row (issue
+    /// 828). An agent at a prompt moves from the waiting band to band 2 when
+    /// its turn is heard. The fault must be equal in both, or `FaultWatch`
+    /// reads the move as a new fault and files the wait again.
+    func testABlockedRowCarriesOneFaultInTheWaitingBandAndInBandTwo() {
+        let process = [A: live(A, status: "waiting")]
+        let owed = GridAssembler.rows(inputs(waiting: [waiting(A)], live: process)).rows
+        let heard = GridAssembler.rows(inputs(known: [waiting(A)], live: process)).rows
+        XCTAssertEqual(owed.first?.fault?.kind, .agentWaiting,
+                       "the waiting band names the wait, as every other band does")
+        XCTAssertEqual(owed.first?.fault, heard.first?.fault,
+                       "the same wait has the same words in both bands")
+
+        var watch = FaultWatch()
+        _ = watch.observe([])
+        XCTAssertEqual(watch.observe(owed).count, 1, "the wait is filed when it begins")
+        XCTAssertEqual(watch.observe(heard).count, 0, "a heard turn does not file it again")
+        XCTAssertEqual(watch.observe(owed).count, 0, "and a new turn does not either")
+    }
+
     // MARK: - Band 2 and 3: live sessions
 
     /// Ruled 12 Aug: headless is headless whether it is running or not.
@@ -493,6 +513,55 @@ final class GridRowsTests: XCTestCase {
             lampSince: Date(timeIntervalSince1970: 1_756_000_000))).rows
         XCTAssertEqual(rows.map(\.id), [A])
         XCTAssertFalse(rows.first?.switchedOff == true)
+    }
+
+    // MARK: - One conversation, one row, with no process (issue 826)
+
+    /// Two stored halves of one conversation, both lit, neither with a
+    /// process. Before ruling 7 a missing process hid the older half by
+    /// accident. The later half carries the conversation, so it is the row,
+    /// whichever half the store lists first.
+    func testTwoLitHalvesOfOneConversationDrawOneRow() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: claudePath)
+        for known in [[older, later], [later, older]] {
+            let rows = GridAssembler.rows(inputs(
+                known: known, switchedOn: [A, B],
+                evidence: { _, _ in self.finished() },
+                family: { _ in [self.A, self.B] })).rows
+            XCTAssertEqual(rows.map(\.id), [B], "A is B's earlier half, not a second agent")
+        }
+    }
+
+    /// The half with a process is the row. The lit half with none gives way.
+    func testALitHalfGivesWayToTheHalfWithAProcess() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: claudePath)
+        for known in [[older, later], [later, older]] {
+            let rows = GridAssembler.rows(inputs(
+                known: known, live: [A: live(A)], switchedOn: [A, B],
+                evidence: { _, _ in self.finished() },
+                family: { _ in [self.A, self.B] })).rows
+            XCTAssertEqual(rows.map(\.id), [A])
+        }
+    }
+
+    /// A later half that this band cannot draw does not take the row with it.
+    func testALaterHalfWithNoTranscriptLeavesTheRowToTheEarlierHalf() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: "/gone.jsonl")
+        let rows = GridAssembler.rows(inputs(
+            known: [older, later], switchedOn: [A, B],
+            evidence: { path, _ in path == self.claudePath ? self.finished() : nil },
+            family: { _ in [self.A, self.B] })).rows
+        XCTAssertEqual(rows.map(\.id), [A])
+    }
+
+    /// A later half whose lamp is off does not hide the lit one.
+    func testALaterHalfThatIsOffLeavesTheRowToTheLitHalf() {
+        let older = waiting(A, path: claudePath), later = waiting(B, path: claudePath)
+        let rows = GridAssembler.rows(inputs(
+            known: [older, later], switchedOn: [A],
+            evidence: { _, _ in self.finished() },
+            family: { _ in [self.A, self.B] })).rows
+        XCTAssertEqual(rows.map(\.id), [A])
     }
 
     /// No process and no readable transcript is not an agent.

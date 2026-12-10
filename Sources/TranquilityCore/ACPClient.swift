@@ -263,10 +263,14 @@ public actor ACPClient {
     /// a listed-but-unloaded id is refused with "session not found". The agent
     /// replays the session's history as `session/update` notifications before
     /// answering, which the caller has to expect and must not announce.
-    public func loadSession(_ session: String, cwd: String) async throws {
+    /// Returns the `Message.sequence` of the answer, for the provider's
+    /// barrier: the history a load replays can still be queued for the pump
+    /// when the answer resumes the caller.
+    @discardableResult
+    public func loadSession(_ session: String, cwd: String) async throws -> Int {
         try await request("session/load", params: [
             "sessionId": session, "cwd": cwd, "mcpServers": [],
-        ])
+        ]).sequence
     }
 
     public func cancel(session: String) async throws {

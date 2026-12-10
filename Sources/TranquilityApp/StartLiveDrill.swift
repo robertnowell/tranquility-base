@@ -8,8 +8,8 @@ import TranquilityCore
 /// of them. So the proof must not depend on a person at the panel. This runs
 /// each door through the app's own functions on an agent made for it:
 ///
-/// 1. the door the open microphone calls starts the process, and no terminal
-///    window opens (ruling 9, 2 Dec 2026);
+/// 1. the function every way of opening the microphone calls starts the
+///    process, and no terminal window opens (ruling 9, 2 Dec 2026);
 /// 2. a reply to an agent with no process starts it, the words arrive, and no
 ///    terminal window opens;
 /// 3. two taps on a stopped turn send the word "continue" one time;
@@ -210,11 +210,15 @@ enum StartLiveDrill {
             print("PASS the agent holds a finished turn")
             try require(try await windowsOnOurPanes() == 0, "a new agent opened no terminal window")
 
-            // 1. The door the open microphone calls.
+            // 1. The function every way of opening the microphone calls: the
+            // tap, the hold and hands-free all enter `beginCapture`. This act
+            // called `startWhileYouSpeak` itself until 10 Dec 2026, so it
+            // passed while the tap started nothing: the start was one line at
+            // the hold's call site, and the drill went around it.
             try await endProcess(id)
             print("PASS the agent has no process")
             let began = Date()
-            delegate.startWhileYouSpeak(.session(id))
+            delegate.beginCapture(to: .session(id))
             try await wait(for: "the microphone door to start the process") { await hasProcess(id) }
             let startedIn = Date().timeIntervalSince(began)
             print(String(format: "PASS the microphone door started the process in %.1f s", startedIn))

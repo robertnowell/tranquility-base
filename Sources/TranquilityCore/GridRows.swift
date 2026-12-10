@@ -425,7 +425,17 @@ public extension GridAssembler {
                 // lines put a sixteen-hour-old green row second on the panel).
                 lastActivity: evidence?.observedAt
                     ?? Date(timeIntervalSince1970: Double(event.createdAtMs) / 1000),
-                fault: blocked == nil ? stopped.flatMap(GridAssembler.amber(verdict:)) : nil)
+                // The fault of a blocked row, from the same rule and in the
+                // same words as bands 2, 3 and 4. This band gave a blocked
+                // row no fault until 10 Dec 2026. An agent at one prompt
+                // moves between this band and band 2 each time a turn of it
+                // is heard, so the fault left the row and came back, and
+                // `FaultWatch` filed one wait six times in five minutes
+                // (issue 828).
+                fault: (blocked.map {
+                    Verdict(state: .blocked, witness: .process,
+                            because: $0.reason, detail: $0.detail)
+                } ?? stopped).flatMap(GridAssembler.amber(verdict:)))
         }
 
         // BAND 2: sessions the store knows, with nothing waiting.
@@ -448,17 +458,51 @@ public extension GridAssembler {
         // which is the exact husk this fix removes, reappearing one band later.
         var placed = Set(input.waiting.map(\.sessionId)
             .filter { !providerOwned.contains($0) })
+        // The lamp of a stored session with no process. The switch says so
+        // outright, or the agent spoke since the first day.
+        func lampIsOn(_ stored: WaitingSession) -> Bool {
+            let storedAt = Date(timeIntervalSince1970: Double(stored.createdAtMs) / 1000)
+            return !input.switchedOff.contains(stored.sessionId)
+                && (input.switchedOn.contains(stored.sessionId)
+                    || (input.lampSince.map { storedAt >= $0 } ?? false))
+        }
+        // One conversation, one row (ruled 10 Sep), for this band as for
+        // band 4. A session that Claude Code continued under a new id is the
+        // same agent. While this band took only sessions with a process, the
+        // half with no process was never drawn here, so the rule was not
+        // needed. With the lamp as the entry ticket (ruling 7), two stored
+        // halves that are both lit each drew a row.
+        //
+        // A half with no process gives way to a member of its family that has
+        // a row or a process, and to a later half that this band will draw.
+        // The later half is the one that carries the conversation, so the row
+        // is the same whichever half the store lists first.
+        let knownById = Dictionary(
+            input.known.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        func givesWayToItsFamily(_ stored: WaitingSession) -> Bool {
+            let family = input.family(stored.sessionId)
+            guard family.count > 1, let at = family.firstIndex(of: stored.sessionId) else {
+                return false
+            }
+            if family.contains(where: {
+                $0 != stored.sessionId && (placed.contains($0) || input.liveById[$0] != nil)
+            }) { return true }
+            return family[(at + 1)...].contains { later in
+                guard let other = knownById[later], !providerOwned.contains(later),
+                      lampIsOn(other), !input.isHeadless(other.transcriptPath),
+                      let path = other.transcriptPath
+                else { return false }
+                return input.evidence(path, input.boundaries[later]) != nil
+            }
+        }
         for stored in input.known
         where !placed.contains(stored.sessionId) && !providerOwned.contains(stored.sessionId) {
             let live = input.liveById[stored.sessionId]
             let storedAt = Date(timeIntervalSince1970: Double(stored.createdAtMs) / 1000)
             if live == nil {
-                // No process: only an agent whose lamp is on. The switch says
-                // so outright, or the agent spoke since the first day.
-                guard !input.switchedOff.contains(stored.sessionId),
-                      input.switchedOn.contains(stored.sessionId)
-                        || (input.lampSince.map { storedAt >= $0 } ?? false)
-                else { continue }
+                // No process: only an agent whose lamp is on, and only one
+                // row for its conversation.
+                guard lampIsOn(stored), !givesWayToItsFamily(stored) else { continue }
             }
             // Ruled 12 Aug: headless is headless whether it is running or not.
             // Liveness used to hide these by accident — a cron job is gone

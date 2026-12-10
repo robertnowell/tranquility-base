@@ -115,7 +115,15 @@ public enum GitHubPullRequests {
         /// dispatched before a reset cannot become current again by accident.
         private var revisions: [String: UInt64] = [:]
         private var nextRevision: UInt64 = 0
-        var fetch: @Sendable (String, String) -> PR? = { repo, key in
+        /// The lookup, and the test seam. Read and written under the lock: a
+        /// lookup on the utility queue read this while a test stored a new
+        /// one, and the test process ended on a bad release inside
+        /// `value(repo:branch:)` (signal 11, 10 Dec 2026).
+        var fetch: @Sendable (String, String) -> PR? {
+            get { lock.lock(); defer { lock.unlock() }; return lookup }
+            set { lock.lock(); lookup = newValue; lock.unlock() }
+        }
+        private var lookup: @Sendable (String, String) -> PR? = { repo, key in
             repo.isEmpty ? GitHubPullRequests.view(url: key)
                          : GitHubPullRequests.run(repo: repo, branch: key)
         }

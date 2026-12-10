@@ -385,7 +385,14 @@ public actor ACPProvider: AgentProvider {
         guard !loaded.contains(raw) else { return }
         replaying.insert(raw)
         defer { replaying.remove(raw) }
-        try await client.loadSession(raw, cwd: cwd)
+        let answered = try await client.loadSession(raw, cwd: cwd)
+        // The answer resumes this call directly. The history the load
+        // replayed goes through the pump, and can still be queued there. So
+        // the session stays in `replaying` until the pump has translated all
+        // of it, as a prompt turn waits for its last chunk. Without this the
+        // replay was sometimes read as new speech: a release stopped on it on
+        // 10 Dec 2026 (`testAnAdoptedSessionIsLoadedBeforeItsFirstPrompt…`).
+        await caughtUp(to: answered)
         loaded.insert(raw)
     }
 

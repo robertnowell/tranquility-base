@@ -149,7 +149,10 @@ final class AudioInputDeviceTests: XCTestCase {
         let cache = AudioInputDevice.DeviceCache()
         cache.refreshNow()
         cache.reset()
-        XCTAssertTrue(cache.current().isEmpty)
+        // The id is read first. `current()` on an empty snapshot starts a
+        // walk, as it must, and on a busy runner that walk ended before the
+        // next line and put the real id there (87, not 0, on 10 Dec 2026).
         XCTAssertEqual(cache.currentDefaultId(), 0)
+        XCTAssertTrue(cache.current().isEmpty)
     }
 }
