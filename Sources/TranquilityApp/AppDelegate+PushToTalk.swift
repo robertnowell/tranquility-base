@@ -528,10 +528,9 @@ extension AppDelegate {
             // fall through to the previous agent because it has no fall-through
             // left: every input returns a case.
             let destination = replyDestinationNow()
+            // `beginCapture` also starts the process while you speak (the
+            // fifth door of the one start function).
             beginCapture(to: destination)
-            // The process starts while you speak (the fifth door of the one
-            // start function). See `startWhileYouSpeak`.
-            startWhileYouSpeak(destination)
             // Anything already in flight belongs to a reply you have just replaced.
             replyGeneration += 1
             // Holding ⌥ during the send window means "no, let me say that again".
