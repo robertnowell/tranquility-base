@@ -153,15 +153,19 @@ figcaption .src{color:var(--muted)}
 
 <h2><!-- SECTION LABEL: e.g. "Five things changed" --></h2>
 
-<!-- ONE ROW PER CLAIM, always open. The claim is a full sentence with a verb. The em is one line of how.
+<!-- ONE ROW PER CLAIM, always open. The claim is a full sentence with a verb, and it is the only part every row needs.
+     ONE IDEA, ONE STATEMENT (brief.md): each other part adds a fact the claim does not hold, or it is deleted.
+     The em is a sub-line, absent in most rows: a condition or a comparison that changes how the claim reads.
+       Not how you worked (that is the caption's source), and not the claim again. Delete the <em> when it is empty.
      The status: a filled dot for done or verified, a .w amber dot for partial, an .o hollow dot for not done.
-     The figure: one number with its unit, or a count with its denominator; it names the row or log line it came from.
+     The figure: a number the claim does not say, with its unit or its denominator. When the claim holds the number,
+       leave the figure out and keep the dot.
      data-shows: flow | structure | states | change | ranking | timeline | share | status | screen | versions | lookup | text.
      ONE piece of evidence per claim, two at most when the claim rests on literal code or rows. Pick by the question
      the reader asks (brief.md, Evidence rules): what it says or looks like, the literal thing; the exact value, a table;
      how much against what, how many of how many, when and in what order, or which checks passed and where not, a figure from hq-figure; how the parts
      connect, a diagram from hq-diagram. One fact stays a sentence. A figure replaces the table it restates. -->
-<section class="claim" data-shows="screen"><div class="head"><span class="n">1</span><span class="c"><!-- CLAIM --><em><!-- how, in one line --></em></span><span class="s"><i></i><!-- figure --></span></div><div class="d">
+<section class="claim" data-shows="screen"><div class="head"><span class="n">1</span><span class="c"><!-- CLAIM --><em><!-- sub-line, usually deleted: a condition or a comparison only --></em></span><span class="s"><i></i><!-- a number the claim does not say, or nothing --></span></div><div class="d">
 
   <!-- SCREENSHOT, linked to the live thing it shows, never drawn on. To point at part of it, crop:
        --ar is the box's shape, --pos where in the image to look. No live address: no link, and the caption says so. -->
@@ -194,7 +198,9 @@ figcaption .src{color:var(--muted)}
   <!-- A GAP. Where an artifact genuinely cannot be captured, say so where it would sit. A login is not a reason; a "before" nobody shot at the time is. -->
   <p class="gap"><!-- What is missing, why, and what stands in for it. --></p>
 
-  <p><b><!-- Optional one-line reading of the artifact. --></b> <!-- What the reader should notice that the artifact does not say by itself. --></p>
+  <!-- Usually deleted. Keep one sentence here only for a consequence that the reader acts on and the artifact cannot show.
+       A sentence that describes the artifact is the caption, and the caption is already there. -->
+  <p><!-- the consequence, or delete this paragraph --></p>
 </div></section>
 
 <h2><!-- SECOND SECTION LABEL, e.g. "Six things did not · by design". Optional. --></h2>

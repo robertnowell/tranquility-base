@@ -13,7 +13,7 @@ Ruled 25 Sep 2026 after a deep research pass (agent a8e3f054, `2026-09-25-inform
    - **The dark block** says what needs them, or "nothing to decide".
 
    Ruled 5 Dec 2026, on a count. From 27 Sep the title was the message in three to six words ("Two chips moved."), because a sentence at 54px over 16px body was called "relatively indistinguished". A message that short dropped its subject: on 5 Dec, 120 of the 141 pages written in four days had a headline that did not hold the first word of their own file name (`page-headline-rule`, agent 592ef6d6). Robert, on a page headed "Three new navigation types.": "what is this supposed to mean to anyone", "I'm often wondering: what's the point?". That page said what it was for only in its description tag, which no reader sees. The size jump stays, smaller: a title of six words does not fit at seven times body size.
-2. **The claims.** One row per claim, a full sentence each, with a status dot and one figure. Read only the rows and the argument survives. Five to seven rows; a second, smaller list for what deliberately did not change.
+2. **The claims.** One row per claim, a full sentence each, with a status dot. A figure and a sub-line are there only when each adds a fact that the sentence does not hold (see One idea, one statement). Read only the rows and the argument survives. Five to seven rows; a second, smaller list for what deliberately did not change.
 3. **The artifacts.** Under their claim, never in a separate section, and never collapsed: no accordion, no toggle (ruled 5 Oct 2026; an accordion that starts open hides nothing, and a click on it hides what you were reading). The thing itself: the screenshot, the diff hunk, the raw rows, the literal prompt, or a figure or diagram when the question asks for one. A one-line caption saying what to look at. See Evidence rules below.
 
 Start with `hq-page new <slug> --session=<your full session id>` (add `--brand=NAME` for a brand page). It writes `templates/brief.html` as a draft, `<hub>/_drafts/<slug>.html`, with the session line, the kicker and the `:root` tokens filled in, binds the brand to your session, and refuses to overwrite. Nothing publishes, announces or opens a draft. When the page is finished, `hq-page publish <slug> --session=<id>` moves it to `<hub>/<slug>.html` and opens it; it refuses unfilled placeholders and disclosure markup before moving the draft. Ruled 29 Sep 2026, after an empty scaffold was announced to Robert while its agent waited on a deploy. Use the generated draft as the current markup example. Older published reports can predate the section-only rule; do not copy their disclosure markup.
@@ -30,6 +30,44 @@ Start with `hq-page new <slug> --session=<your full session id>` (add `--brand=N
 | 6 | **Big jumps in hierarchy.** Three levels; detail attached to its claim, open. No paragraph over 80 words. | Readers scan: 79% scan, 20 to 28% of words get read, half a page only under about 111 words. | Words above the fold; longest paragraph; can every detail be reached from its claim without scrolling? |
 
 Red flags that zero a page whatever else it does: a paragraph over 150 words; a decision that exists only in prose; a chart headed by a topic instead of a finding.
+
+## One idea, one statement, ruled 10 Dec 2026
+
+Robert, 10 Dec, on two claim rows: "it is not amount of information content communicated in a report, it is instead the amount of text used to communicate an idea." "This is about information design, not merely text quantity." An earlier plan set a word budget. A word budget passes every fault below.
+
+The count (`page-text-per-idea`, agent caab57ea): 60 pages from 3 to 10 Dec, 20 agents, 323 claim rows. All 323 had a sub-line and all 323 had a figure, because the template offered both slots and every slot got filled. A claim of 12 words stood in a row of 70 words, artifacts not counted. In 122 rows the figure held only numbers that the sentence beside it already said. In a hand sample of 40 rows, 15 figures added nothing, 8 sub-lines told how the agent worked, 5 rows used a name the page never explained, and 4 sub-lines said the claim again.
+
+**A claim row has one required part, the claim. Every other part earns its place.**
+
+| Part | It is there when | It is absent when |
+|---|---|---|
+| Figure | It carries a number the claim does not: the denominator, the measure, the exact value behind a round word. | The claim already says the number. "Three shorts are public" with "3 of 3 live" says three twice. Leave the dot alone. |
+| Sub-line | It gives a condition or a comparison that changes how the claim reads: "on two of the five stores", "last week the same runs were 8 to 21 hours late". | It says how you worked ("We read each campaign and compared it"), or it says the claim again. How you worked goes in the caption of the artifact, as its source. |
+| Sentence under the artifact | It states a consequence that the reader acts on and the artifact cannot show. | It describes the artifact. The caption does that, once. |
+
+**Test each sentence alone.** Ask: after this sentence, what does the reader know or do that they did not before? If the row already says it, delete the sentence. If the answer is "how I got here", move it to a caption or leave it in the record.
+
+**Something that did not happen stays out.** "The watch did not need to start a run" reports that nothing happened. Keep such a sentence only when the lede asked about that thing, or the reader is waiting for it.
+
+**A name you made in the session is a name the reader never heard.** The reader was not in the session. "The watch", "the guard", "case A", "the beat" are your words for a job, a check or a branch of the work. Say what the thing is in plain words ("the job that starts a late run"), or explain it once where it first appears. This is the same rule as Explain every name, applied to your own names.
+
+Two rows, before and after. The first held one fact in about 50 words.
+
+| | Before | After |
+|---|---|---|
+| Claim | No post has a like, a repost or a quote yet. | No post has a response after four and a half hours. |
+| Figure | 0 of 6 with a response | 0 of 6 |
+| Sub-line | The posts are four and a half hours old. | none |
+| Under it | The echo post shows one reply. That reply is our own credit reply. All six posts went out within 20 seconds, so they sit together in a reader's feed. | none. The reply that is ours belongs in the caption of the screenshot that shows it. The 20 seconds is another idea: a claim of its own if it bears on a decision, and absent if not. |
+
+| | Before | After |
+|---|---|---|
+| Claim | GitHub started all five scheduled runs on time today. | GitHub started all five scheduled runs within 13 minutes today. |
+| Figure | 5 of 5 on time | none |
+| Sub-line | The watch did not need to start a run. | From 3 to 9 Dec the same runs started 8 to 21 hours late. |
+| Under it | A table of five runs, then the sentence about 3 to 9 Dec. | The table of five runs. |
+
+The page check names two of these faults, because a parser can see them: a figure whose numbers are all in the claim or the sub-line, and a page where every claim has a sub-line. It cannot see a sentence that says nothing or a name nobody explained. Those stay with the writer.
 
 ## Artifacts: whitespace first, a rule second, a box only for code
 

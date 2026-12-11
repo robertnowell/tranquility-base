@@ -273,5 +273,78 @@ class PageMetricsLineTests(unittest.TestCase):
             self.assertEqual(self.run_hook_on(home, "abcdef12-3456/index.html", self.PAGE), [])
 
 
+class OneIdeaOneStatementTests(unittest.TestCase):
+    """10 Dec 2026: a figure that says the claim's number again, and a sub-line on every row."""
+
+    def ask(self, *rows):
+        page = "".join(
+            '<section class="claim" data-shows="text"><div class="head"><span class="n">1</span>'
+            '<span class="c">%s%s</span><span class="s"><i></i>%s</span></div></section>'
+            % (claim, "<em>%s</em>" % sub if sub else "", figure)
+            for claim, sub, figure in rows)
+        return _hook_namespace()["_one_idea_ask"](page)
+
+    def test_a_figure_that_repeats_the_claim_is_named_with_its_row(self):
+        said = self.ask(("Three shorts are public on YouTube.", "", "3 of 3 live"))
+        self.assertIn("1 of 1 figures hold only numbers", said)
+        self.assertIn('"3 of 3 live" beside "Three shorts are public on YouTube."', said)
+
+    def test_a_figure_that_repeats_the_sub_line_is_named(self):
+        said = self.ask(("Email traffic grew about five times.",
+                         "GA4 counts 172 engaged email sessions against 36.", "172 against 36"))
+        self.assertIn("1 of 1 figures", said)
+
+    def test_a_figure_with_a_number_the_sentence_does_not_say_is_not_named(self):
+        self.assertEqual(self.ask(("No post has a response after four and a half hours.", "", "0 of 6")), "")
+        self.assertEqual(self.ask(("The November emails drew 28 spam complaints from 122,335 sends.", "", "0.023%")), "")
+
+    def test_distinct_decimal_values_do_not_trigger_a_repeat_warning(self):
+        self.assertEqual(self.ask(("No delivery errors occurred.", "", "0.023% complaints")), "")
+        self.assertEqual(self.ask(("The worker has 1 GB of memory.", "", "1.9 GB needed")), "")
+
+    def test_equal_decimal_values_still_trigger_a_repeat_warning(self):
+        self.assertIn("1 of 1 figures", self.ask(("The error rate is 0.023%.", "", "0.0230%")))
+        self.assertIn("1 of 1 figures", self.ask(("The worker has 1 GB of memory.", "", "1.0 GB")))
+
+    def test_a_reference_is_not_a_count_and_a_word_is_not_a_number(self):
+        self.assertEqual(self.ask(("Typing on the card erases your draft.", "", "#815 · read from code")), "")
+        self.assertEqual(self.ask(("Shopify asks for an identity check.", "", "blocked")), "")
+        self.assertEqual(self.ask(("One claim holds.", "", "")), "")
+
+    def test_a_sub_line_on_every_one_of_four_claims_is_named(self):
+        rows = [("Claim %s holds." % name, "We read the rows and compared them.", "")
+                for name in ("alpha", "beta", "gamma", "delta")]
+        self.assertIn("every one of the 4 claims has a sub-line", self.ask(*rows))
+        self.assertEqual(self.ask(*rows[:3]), "", "three rows are too few to call a habit")
+        small = ('<section class="claim small" data-shows="text"><div class="head"><span class="n">.</span>'
+                 '<span class="c">A thing did not change.</span><span class="s"><i class="o"></i></span></div></section>')
+        page = "".join('<section class="claim" data-shows="text"><span class="c">%s<em>%s</em></span>'
+                       '<span class="s"><i></i></span></section>' % (c, s) for c, s, _ in rows) + small
+        self.assertIn("every one of the 4 claims", _hook_namespace()["_one_idea_ask"](page),
+                      "the small list has no sub-lines and does not hide the habit")
+        rows[2] = ("Claim gamma holds.", "", "")
+        self.assertEqual(self.ask(*rows), "", "one row without a sub-line shows a choice was made")
+
+    def test_the_ask_ends_on_the_question_and_a_page_with_no_claims_gets_nothing(self):
+        said = self.ask(("Three shorts are public.", "", "3 of 3"))
+        self.assertTrue(said.strip().startswith("ONE IDEA, ONE STATEMENT (advisory"))
+        self.assertIn("what the reader knows or does after it", said)
+        self.assertEqual(_hook_namespace()["_one_idea_ask"]("<p>No claims here.</p>"), "")
+
+    def test_the_empty_template_is_not_named(self):
+        template = (ROOT / "skills/share-as-page/templates/brief.html").read_text()
+        self.assertEqual(_hook_namespace()["_one_idea_ask"](template), "")
+
+    def test_the_template_and_the_brief_no_longer_ask_for_every_slot(self):
+        template = (ROOT / "skills/share-as-page/templates/brief.html").read_text()
+        brief = (ROOT / "skills/share-as-page/references/brief.md").read_text()
+        shape = (ROOT / "skills/share-as-page/references/shape-context.txt").read_text()
+        self.assertNotIn("how, in one line", template)
+        self.assertNotIn("Optional one-line reading", template)
+        self.assertNotIn("a status dot and one figure", brief + shape)
+        for text in (template, brief, shape):
+            self.assertIn("ONE IDEA, ONE STATEMENT".lower(), text.lower())
+
+
 if __name__ == "__main__":
     unittest.main()
