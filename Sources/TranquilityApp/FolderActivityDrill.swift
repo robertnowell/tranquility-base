@@ -76,10 +76,13 @@ extension StatusHUD {
             let at = gridDoc.arrangedSubviews.firstIndex { $0 === bHeader }!
             let gap = gridDoc.arrangedSubviews[at - 1]
             start("old")
-            let edge = gridScroll.convert(NSPoint(x: 80, y: gridScroll.bounds.minY + 2), to: nil)
+            let viewport = gridScroll.convert(gridScroll.bounds, to: nil)
+            let edge = NSPoint(x: viewport.minX + 80, y: viewport.minY + 2)
             let was = gridScroll.contentView.bounds.origin.y
             scrollDragViewport(at: edge)
-            edgeScrolls = gridScroll.contentView.bounds.origin.y > was
+            let down = gridScroll.contentView.bounds.origin.y > was
+            scrollDragViewport(at: NSPoint(x: viewport.minX + 80, y: viewport.maxY - 2))
+            edgeScrolls = down && gridScroll.contentView.bounds.origin.y == was
             scrollGridToTop()
             moveDrag(to: center(gap))
             leaveAtGap = gridDrag?.target == .leave && gap is FolderDropGapView
