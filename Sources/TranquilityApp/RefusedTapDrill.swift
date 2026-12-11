@@ -129,7 +129,7 @@ enum RefusedTapDrill {
             try await wait {
                 delegate.hud.currentTarget?.sessionId == id
                     && delegate.hud.face.body == message
-                    && delegate.hud.receiptChip?.stringValue == Receipt.notOpened(AppDelegate.accountRefusedChip).text
+                    && delegate.hud.receiptChip?.stringValue == StatusHUD.Receipt.notOpened(AppDelegate.accountRefusedChip).text
             }
             try snapshot("after-refused-tap")
             try require(delegate.hud.titleLabel.stringValue.contains(name), "the real card names the tapped agent")
