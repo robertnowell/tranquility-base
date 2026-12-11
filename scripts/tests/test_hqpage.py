@@ -273,10 +273,6 @@ class PageMetricsLineTests(unittest.TestCase):
             self.assertEqual(self.run_hook_on(home, "abcdef12-3456/index.html", self.PAGE), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class OneIdeaOneStatementTests(unittest.TestCase):
     """10 Dec 2026: a figure that says the claim's number again, and a sub-line on every row."""
 
@@ -301,6 +297,14 @@ class OneIdeaOneStatementTests(unittest.TestCase):
     def test_a_figure_with_a_number_the_sentence_does_not_say_is_not_named(self):
         self.assertEqual(self.ask(("No post has a response after four and a half hours.", "", "0 of 6")), "")
         self.assertEqual(self.ask(("The November emails drew 28 spam complaints from 122,335 sends.", "", "0.023%")), "")
+
+    def test_distinct_decimal_values_do_not_trigger_a_repeat_warning(self):
+        self.assertEqual(self.ask(("No delivery errors occurred.", "", "0.023% complaints")), "")
+        self.assertEqual(self.ask(("The worker has 1 GB of memory.", "", "1.9 GB needed")), "")
+
+    def test_equal_decimal_values_still_trigger_a_repeat_warning(self):
+        self.assertIn("1 of 1 figures", self.ask(("The error rate is 0.023%.", "", "0.0230%")))
+        self.assertIn("1 of 1 figures", self.ask(("The worker has 1 GB of memory.", "", "1.0 GB")))
 
     def test_a_reference_is_not_a_count_and_a_word_is_not_a_number(self):
         self.assertEqual(self.ask(("Typing on the card erases your draft.", "", "#815 · read from code")), "")
@@ -340,3 +344,7 @@ class OneIdeaOneStatementTests(unittest.TestCase):
         self.assertNotIn("a status dot and one figure", brief + shape)
         for text in (template, brief, shape):
             self.assertIn("ONE IDEA, ONE STATEMENT".lower(), text.lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

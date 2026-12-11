@@ -1075,7 +1075,9 @@ _NUMBER_WORDS = {"zero": "0", "no": "0", "none": "0", "one": "1", "two": "2", "b
                  "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12"}
 def _numbers_in(text):
     text = text.lower().replace(",", "")
-    found = {n.split(".")[0] for n in re.findall(r"\d+(?:\.\d+)?", text)}
+    # Keep fractional values distinct. Only trailing decimal zeroes are redundant.
+    found = {n.rstrip("0").rstrip(".") if "." in n else n
+             for n in re.findall(r"\d+(?:\.\d+)?", text)}
     found |= {_NUMBER_WORDS[w] for w in re.findall(r"[a-z]+", text) if w in _NUMBER_WORDS}
     return found
 def _one_idea_ask(body):
