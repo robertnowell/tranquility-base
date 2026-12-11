@@ -2388,16 +2388,27 @@ extension AppDelegate {
             }
 
         case .refused(let refusal, let cwd):
+            // Whether this agent has a message to show in place of a refusal
+            // (`showNotStarted`). One query, off the main actor.
+            let queue = store
+            let hasMessage = await Task.detached {
+                (try? queue?.sessionsWithARecordedTurn())?.contains(sessionId) ?? false
+            }.value
             switch refusal {
             case .notOnDisk, .directoryGone:
                 let why = refusal == .notOnDisk ? "its conversation file is missing" : "its folder is missing"
                 Permissions.log("revive: refused \(short), \(why)")
-                await MainActor.run { self.hud.showReceipt(.notOpened(why)) }
+                await MainActor.run {
+                    self.showNotStarted(sessionId: sessionId, name: name, chip: why, card: nil,
+                                        hasMessage: hasMessage)
+                }
             case .liveElsewhere:
                 Permissions.log("revive: refused \(short), already live elsewhere")
                 await MainActor.run {
-                    self.hud.showReceipt(.notOpened(
-                        "it's open in a terminal I don't control. End it there"))
+                    self.showNotStarted(
+                        sessionId: sessionId, name: name,
+                        chip: "it's open in a terminal I don't control. End it there",
+                        card: nil, hasMessage: hasMessage)
                 }
             case .exited(let lastScreen):
                 // A card, not a chip: the reason is a sentence (1 Sep: this
@@ -2420,7 +2431,10 @@ extension AppDelegate {
                 Failures.report(.reviveFailed, reason: "revive failed: \(reason)",
                                 harness: harness, session: sessionId)
                 await MainActor.run {
-                    self.showAccountRefusal(reason, sessionId: sessionId, name: name)
+                    self.showNotStarted(sessionId: sessionId, name: name,
+                                        chip: Self.accountRefusedChip,
+                                        card: "Couldn't start \(name). \(reason)",
+                                        hasMessage: hasMessage)
                 }
             case .failed(let message, let worthRetrying, let harness):
                 Permissions.log("revive: failed \(short), \(message)")
@@ -2452,12 +2466,32 @@ extension AppDelegate {
         }
     }
 
-    /// The card for a start that the agent's saved account refused: about
-    /// that agent, with the account's own sentence. Its own function so the
-    /// launch drill shows the card the tap shows (`refusedStartDrill`).
-    func showAccountRefusal(_ reason: String, sessionId: String, name: String) {
-        hud.showResult("Couldn't start \(name). \(reason)",
-                       about: (sessionId: sessionId, pid: nil, label: name))
+    /// The chip for a start that the agent's saved account refused. The
+    /// account's whole sentence is the card when there is no message to show,
+    /// and the reply's refusal when the person answers.
+    static let accountRefusedChip = "its account needs a new sign-in"
+
+    /// A start that did not happen, said on the agent's own card (10 Dec
+    /// 2026: "when I just wanna see the message, ctrl flow not useful").
+    ///
+    /// The tap asks to see the agent. When the agent has a recorded message,
+    /// the card is that message, as a tap on a green row shows it, and the
+    /// reason is the chip above it. With nothing recorded, `card` is the
+    /// reason on a card about this agent. With no `card` the chip stands
+    /// alone, as it did before.
+    ///
+    /// `showMessage` is the launch drill's seam (`refusedStartDrill`). The
+    /// app shows the message the way a row tap does.
+    func showNotStarted(sessionId: String, name: String, chip: String, card: String?,
+                        hasMessage: Bool, showMessage: ((String) -> Void)? = nil) {
+        if hasMessage {
+            (showMessage ?? { [weak self] in self?.announceNext(only: $0) })(sessionId)
+            hud.showReceipt(.notOpened(chip))
+        } else if let card {
+            hud.showResult(card, about: (sessionId: sessionId, pid: nil, label: name))
+        } else {
+            hud.showReceipt(.notOpened(chip))
+        }
     }
 
     /// It launched and it is not answering. Show the pane and quote it,
