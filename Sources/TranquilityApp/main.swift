@@ -2614,6 +2614,17 @@ if CommandLine.arguments.contains("--selftest-clone-live") {
 
 // Opt-in start acceptance: each door that starts an agent's process, on a
 // real agent made for it, isolated before normal app services start.
+if CommandLine.arguments.contains("--selftest-refused-tap") {
+    let probeApplication = NSApplication.shared
+    probeApplication.setActivationPolicy(.accessory)
+    Task { @MainActor in
+        let passed = await RefusedTapDrill.run()
+        exit(passed ? 0 : 1)
+    }
+    probeApplication.run()
+    exit(1)
+}
+
 if CommandLine.arguments.contains("--selftest-start-live") {
     let probeApplication = NSApplication.shared
     probeApplication.setActivationPolicy(.accessory)
