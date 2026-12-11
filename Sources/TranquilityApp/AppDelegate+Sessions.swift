@@ -2469,7 +2469,9 @@ extension AppDelegate {
     /// The chip for a start that the agent's saved account refused. The
     /// account's whole sentence is the card when there is no message to show,
     /// and the reply's refusal when the person answers.
-    static let accountRefusedChip = "its account needs a new sign-in"
+    // The native tap drill measured 225pt of text in a 222.5pt lane.
+    // Keep the remedy short enough to read beside the card's placard.
+    static let accountRefusedChip = "reconnect account"
 
     /// A start that did not happen, said on the agent's own card (10 Dec
     /// 2026: "when I just wanna see the message, ctrl flow not useful").
