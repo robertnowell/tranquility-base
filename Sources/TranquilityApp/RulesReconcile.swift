@@ -22,6 +22,14 @@ enum RulesReconcile {
     private static var lastNote: String?
 
     static func run(trigger: String, note: @escaping @MainActor (String) -> Void) {
+        // 0. A build with its own data directory leaves the Mac's rules to
+        //    the installed app (#820). Nothing is staged, linked or reported:
+        //    its store is a directory a reset deletes.
+        guard AppIdentity.ownsAgentRules() else {
+            Permissions.log("rules (\(trigger)): left alone. This build has its own data directory, "
+                + "so this Mac's hooks, skills and hq commands stay with the installed app")
+            return
+        }
         // 1. Stage the running app's rules into the store.
         var fingerprint: String?
         if let resources = Bundle.main.resourceURL {
