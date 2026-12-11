@@ -352,17 +352,55 @@ extension AppDelegate {
             spoken: SpokenTextSanitizer().sanitize("The last message of the first agent."),
             sessionId: "refused-start-first", pid: nil, project: "First agent", cwd: nil)
         let reason = "Could not verify the saved login. Reconnect this account before launching."
-        showAccountRefusal(reason, sessionId: "refused-start-second", name: "Second agent")
+        let card = "Couldn't start Second agent. \(reason)"
+        // An agent with nothing recorded: the reason is the card.
+        showNotStarted(sessionId: "refused-start-second", name: "Second agent",
+                       chip: Self.accountRefusedChip, card: card, hasMessage: false)
         hud.panel?.contentView?.layoutSubtreeIfNeeded()
         let title = hud.titleLabel.stringValue
-        SelfTest.report("refusedStart", [
+        var checks: [(String, Bool)] = [
             ("theCardIsAboutTheAgentThatDidNotStart",
              hud.currentTarget?.sessionId == "refused-start-second"),
             ("itsTitleNamesThatAgent", title.contains("Second agent")),
             ("notTheAgentOfTheCardBefore", !title.contains("First agent")),
             ("itSaysTheAccountsSentence", hud.face.body.contains(reason)),
             ("itOffersNoCommandForATerminal", !hud.face.body.contains("clipboard")),
-        ])
+        ]
+
+        // An agent with a recorded message (10 Dec 2026: "when I just wanna
+        // see the message"). The card is the message, and the reason is the
+        // chip. The drill shows the message itself, where the app asks the
+        // announcer for it.
+        hud.showIdle(rows: [])
+        hud.clearReceipt()
+        _ = hud.showAnnouncement(
+            spoken: SpokenTextSanitizer().sanitize("The last message of the first agent."),
+            sessionId: "refused-start-first", pid: nil, project: "First agent", cwd: nil)
+        let message = "The last message of the third agent."
+        var asked: [String] = []
+        showNotStarted(
+            sessionId: "refused-start-third", name: "Third agent",
+            chip: Self.accountRefusedChip, card: "Couldn't start Third agent. \(reason)",
+            hasMessage: true,
+            showMessage: { [hud] id in
+                asked.append(id)
+                _ = hud.showAnnouncement(
+                    spoken: SpokenTextSanitizer().sanitize(message),
+                    sessionId: id, pid: nil, project: "Third agent", cwd: nil)
+            })
+        hud.panel?.contentView?.layoutSubtreeIfNeeded()
+        let chip = hud.receiptChip?.stringValue ?? ""
+        checks += [
+            ("withAMessageTheCardIsTheMessage",
+             asked == ["refused-start-third"] && hud.face.body == message),
+            ("underThatAgentsName", hud.titleLabel.stringValue.contains("Third agent")
+                && hud.currentTarget?.sessionId == "refused-start-third"),
+            ("theReasonIsNotTheCard", !hud.face.body.contains("Couldn't start")),
+            ("theReasonIsTheChip", hud.receiptIsShowing
+                && chip.localizedCaseInsensitiveContains("needs a new sign-in")),
+        ]
+        SelfTest.report("refusedStart", checks)
+        hud.clearReceipt()
         hud.showIdle(rows: [])
     }
 

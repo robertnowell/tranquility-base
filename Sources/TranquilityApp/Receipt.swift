@@ -151,9 +151,14 @@ extension StatusHUD {
             host.addSubview(chip)
             receiptChip = chip
         }
-        chip.attributedStringValue = Widgets.letterspaced(
-            receipt.text, size: 9, tracking: 1.4,
-            color: receipt.landed ? StateLegend.Palette.ready : StateLegend.Palette.secondary)
+        // Through `ChromeType.line`, the one place a mark meets a word. The
+        // chip drew its mark on the baseline of the letters until 10 Dec
+        // 2026. The chrome drill reads only what is on the panel when it
+        // runs, and no chip was, so it did not see this one.
+        chip.attributedStringValue = ChromeType.line(
+            receipt.text, font: StateLegend.Face.chrome(9),
+            color: receipt.landed ? StateLegend.Palette.ready : StateLegend.Palette.secondary,
+            tracking: 1.4)
         chip.sizeToFit()
         // Right edge measured from the gear itself rather than a guessed
         // margin, so the two never collide whatever the panel width. The
