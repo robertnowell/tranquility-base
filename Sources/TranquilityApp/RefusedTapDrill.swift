@@ -90,7 +90,7 @@ enum RefusedTapDrill {
                 ["type": "assistant", "sessionId": id, "cwd": directory,
                  "timestamp": ISO8601DateFormatter().string(from: Date()),
                  "message": ["role": "assistant", "content": [["type": "text", "text": message]]]],
-                ["type": "custom-title", "sessionId": id, "customTitle": name],
+                ["type": "ai-title", "sessionId": id, "aiTitle": name],
             ]
             let text = try rows.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }.joined(separator: "\n") + "\n"
             try text.write(to: transcript, atomically: true, encoding: .utf8)
@@ -102,6 +102,7 @@ enum RefusedTapDrill {
                 SessionDiscovery.discover(ttl: 0).sessions.first { $0.sessionId == id }
             }.value
             try require(found?.revivable == true, "the production discovery finds the stopped fixture")
+            try require(found?.title == name, "the fixture title matches its transcript")
             print("SESSION \(id)")
             _ = delegate.hud.showAnnouncement(spoken: SpokenTextSanitizer().sanitize("An unrelated agent's card."),
                 sessionId: "unrelated", pid: nil, project: "Unrelated agent", cwd: nil)
@@ -128,7 +129,7 @@ enum RefusedTapDrill {
             try await wait {
                 delegate.hud.currentTarget?.sessionId == id
                     && delegate.hud.face.body == message
-                    && delegate.hud.receiptChip?.stringValue.contains("NEW SIGN-IN") == true
+                    && delegate.hud.receiptChip?.stringValue == Receipt.notOpened(AppDelegate.accountRefusedChip).text
             }
             try snapshot("after-refused-tap")
             try require(delegate.hud.titleLabel.stringValue.contains(name), "the real card names the tapped agent")
@@ -138,6 +139,11 @@ enum RefusedTapDrill {
             let log = (try? String(contentsOf: support.appendingPathComponent("app.log"), encoding: .utf8)) ?? ""
             try require(log.contains("revive: refused \(id.prefix(8)), its saved account:"), "the production launcher reports an account refusal")
             try require(try LaunchRecoveryStore.shared.records().isEmpty, "the refused start creates no launch record")
+            if let chip = delegate.hud.receiptChip {
+                let needed = ceil(chip.attributedStringValue.size().width)
+                print("CHIP textWidth=\(needed) fieldWidth=\(chip.bounds.width)")
+                try require(needed <= chip.bounds.width - 6, "the whole account refusal fits its chip")
+            }
             print("Refused tap app: PASS")
             return true
         } catch {
