@@ -25,11 +25,13 @@ final class FolderHeaderView: NSView, NSTextFieldDelegate {
     private let nameLabel = NSTextField(labelWithString: "")
     private let countLabel = NSTextField(labelWithString: "")
     private let lamp = NSView()
+    let pinButton = NSButton()
     private var editor: NSTextField?
     private var downAt: NSPoint?
     private var dragging = false
 
     var onToggle: (() -> Void)?
+    var onPin: (() -> Void)?
     var onRenameBegan: (() -> Void)?
     /// The new name, or nil when the edit was cancelled.
     var onRenameEnded: ((String?) -> Void)?
@@ -78,7 +80,16 @@ final class FolderHeaderView: NSView, NSTextFieldDelegate {
         }
         lamp.isHidden = !showsState || aggregate == nil
 
-        for view in [chevron, nameLabel, countLabel, lamp] { addSubview(view) }
+        pinButton.image = NSImage(systemSymbolName: folder.pinned ? "pin.fill" : "pin", accessibilityDescription: nil)
+        pinButton.imagePosition = .imageOnly
+        pinButton.isBordered = false
+        pinButton.contentTintColor = folder.pinned ? StateLegend.Palette.ink : StateLegend.Palette.hint
+        pinButton.toolTip = folder.pinned ? "Unpin folder" : "Pin folder at the top"
+        pinButton.setAccessibilityLabel(pinButton.toolTip)
+        pinButton.target = self
+        pinButton.action = #selector(pinTapped)
+        pinButton.translatesAutoresizingMaskIntoConstraints = false
+        for view in [chevron, nameLabel, countLabel, lamp, pinButton] { addSubview(view) }
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: width),
             heightAnchor.constraint(equalToConstant: Self.height),
@@ -91,7 +102,11 @@ final class FolderHeaderView: NSView, NSTextFieldDelegate {
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: GridRowView.lampColumn),
             nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: lamp.leadingAnchor, constant: -10),
-            countLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pinButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+            pinButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            pinButton.widthAnchor.constraint(equalToConstant: 24),
+            pinButton.heightAnchor.constraint(equalToConstant: 24),
+            countLabel.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -6),
             countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             lamp.widthAnchor.constraint(equalToConstant: Lamp.diameter),
             lamp.heightAnchor.constraint(equalToConstant: Lamp.diameter),
@@ -100,11 +115,13 @@ final class FolderHeaderView: NSView, NSTextFieldDelegate {
         ])
         toolTip = folder.collapsed
             ? "\(folder.name): \(members) agent\(members == 1 ? "" : "s"). Click › to open."
-            : "\(folder.name). Double-click to rename, drag to move."
+            : "\(folder.name). Double-click to rename. " + (folder.pinned ? "Drag to reorder pins." : "Ordered by recent activity.")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func pinTapped() { onPin?() }
 
     var nameForTesting: String { nameLabel.stringValue }
     var lampForTesting: CGColor? { lamp.isHidden ? nil : lamp.layer?.backgroundColor }
@@ -144,7 +161,7 @@ final class FolderHeaderView: NSView, NSTextFieldDelegate {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard editor == nil, let downAt else { return }
+        guard editor == nil, onDrag != nil, let downAt else { return }
         let here = event.locationInWindow
         if !dragging, hypot(here.x - downAt.x, here.y - downAt.y) >= 4 {
             dragging = true
@@ -279,4 +296,29 @@ final class ChevronView: NSView {
         StateLegend.Palette.hint.setStroke()
         path.stroke()
     }
+}
+
+/// A root-level drop target between groups. Folder members have no gaps.
+final class FolderDropGapView: NSView {
+    static let height: CGFloat = 12
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        let rule = NSView()
+        rule.wantsLayer = true
+        rule.layer?.backgroundColor = StateLegend.Palette.hairlineSoft.cgColor
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rule)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.height),
+            widthAnchor.constraint(equalToConstant: StatusHUD.gridWidth),
+            rule.leadingAnchor.constraint(equalTo: leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rule.centerYAnchor.constraint(equalTo: centerYAnchor),
+            rule.heightAnchor.constraint(equalToConstant: 1),
+        ])
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }

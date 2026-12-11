@@ -116,7 +116,7 @@ extension StatusHUD {
             // posable, so nobody could have caught it without opening the app.
             showSetupSettings()
 
-        case "folders", "folders-collapsed", "folders-drag", "folders-undo":
+        case "folders", "folders-collapsed", "folders-drag", "folders-undo", "folders-activity", "folders-activity-drop":
             poseFolders(name)
 
         case "grid":

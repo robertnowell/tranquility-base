@@ -19,15 +19,26 @@ public struct ProjectBook: Codable, Equatable, Sendable {
         public let id: String
         public var name: String
         public var collapsed: Bool
-        public init(id: String, name: String, collapsed: Bool = false) {
+        public var pinned: Bool
+        public init(id: String, name: String, collapsed: Bool = false, pinned: Bool = false) {
             self.id = id
             self.name = name
             self.collapsed = collapsed
+            self.pinned = pinned
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, name, collapsed, pinned }
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            id = try values.decode(String.self, forKey: .id)
+            name = try values.decode(String.self, forKey: .name)
+            collapsed = try values.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
+            // Existing folders adopt activity order. Pinning is an explicit choice.
+            pinned = try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
         }
     }
 
-    /// In the user's order: the order a header drag sets. Folders with an
-    /// agent asking for you rise above it (rule 3); this is the order beneath.
+    /// Saved manual order for pinned folders. Activity never writes this array.
     public var folders: [Folder]
     /// Origin session id to folder id.
     public var members: [String: String]
@@ -70,7 +81,7 @@ public struct ProjectBook: Codable, Equatable, Sendable {
                                 origin: (String) -> String = { $0 },
                                 id: String = ProjectBook.newId()) -> String {
         folders.append(Folder(id: id, name: name))
-        for sessionId in sessionIds { assign(sessionId, to: id, origin: origin) }
+        for sessionId in sessionIds { join(sessionId, folder: id, origin: origin) }
         return id
     }
 
@@ -120,9 +131,19 @@ public struct ProjectBook: Codable, Equatable, Sendable {
         folders[index].collapsed = collapsed
     }
 
-    /// A header dropped on another header: before it, or after it.
+    /// A new pin joins the end of the pinned section. Existing pins keep their order.
+    public mutating func setPinned(_ folderId: String, _ pinned: Bool) {
+        guard let index = folders.firstIndex(where: { $0.id == folderId }),
+              folders[index].pinned != pinned else { return }
+        var folder = folders.remove(at: index)
+        folder.pinned = pinned
+        folders.append(folder)
+    }
+
+    /// Only pinned headers have a manual position.
     public mutating func move(_ folderId: String, to targetId: String, after: Bool) {
-        guard folderId != targetId,
+        guard folderId != targetId, folder(id: folderId)?.pinned == true,
+              folder(id: targetId)?.pinned == true,
               let from = folders.firstIndex(where: { $0.id == folderId }) else { return }
         let moving = folders.remove(at: from)
         guard var to = folders.firstIndex(where: { $0.id == targetId }) else {

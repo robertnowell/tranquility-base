@@ -3401,7 +3401,7 @@ final class StatusHUD: NSObject {
         // Never from a second instance (a drill, a pose): its fixture rows
         // would overwrite the running app's order on disk.
         if !CommandLine.arguments.contains("--allow-second-instance") {
-            GridOrder.record(arranged.folders.flatMap(\.rows).map(\.id) + arranged.loose.map(\.id))
+            GridOrder.record(arranged.rows.map(\.id))
         }
         // NO RULES BETWEEN ROWS (Robert, 30 Sep 2026: "just remove the lines,
         // keep the grouping the same"). A rule under every row gave each row
@@ -3415,7 +3415,7 @@ final class StatusHUD: NSObject {
             }
         }
         func changesGroup(after index: Int) -> Bool {
-            guard index + 1 < lines.count else { return false }
+            guard index + 1 < lines.count else { return true }
             // A folder header always opens a group, even after a collapsed one.
             if case .header = lines[index + 1] { return true }
             return group(of: lines[index]) != group(of: lines[index + 1])
@@ -3442,6 +3442,7 @@ final class StatusHUD: NSObject {
             row.menu = rowMenu(for: item)
             return row
         }
+        if !lines.isEmpty { add(FolderDropGapView(frame: .zero), height: FolderDropGapView.height) }
         for (index, line) in lines.enumerated() {
             let item: SessionRow
             switch line {
@@ -3451,7 +3452,7 @@ final class StatusHUD: NSObject {
                 add(header, height: FolderHeaderView.height)
                 gridLines.append((header, line))
                 if changesGroup(after: index) {
-                    add(hairline(StateLegend.Palette.hairlineSoft), height: 1)
+                    add(FolderDropGapView(frame: .zero), height: FolderDropGapView.height)
                 }
                 continue
             case let .row(row, _):
@@ -3472,7 +3473,7 @@ final class StatusHUD: NSObject {
                 gridLines.append((row, line))
             }
             if changesGroup(after: index) {
-                add(hairline(StateLegend.Palette.hairlineSoft), height: 1)
+                add(FolderDropGapView(frame: .zero), height: FolderDropGapView.height)
             }
         }
         // The rows whose lamp is off, below the ones whose lamp is on. One

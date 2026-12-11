@@ -42,13 +42,14 @@ extension StatusHUD {
             row("m1", .ready, 100), row("m2", .working, 300), row("t1", .working, 50),
             row("l1", .ready, 200, "Kopi hero defects"), row("l2", .working, 250, "Kopi calendar fill"),
         ])
-        // The user's order puts TB first. TB is only working and Mirai asks,
+        // Explicit pins put TB first (11 Dec 2026). TB is only working and Mirai asks,
         // and TB stays first all the same: folder order is sticky (rule 3,
         // re-ruled 29 Sep).
         store.update {
             $0.create(name: "TB", with: ["t1"], id: "tb")
             $0.create(name: "Mirai", with: ["m1", "m2"], id: "mirai")
             $0.create(name: "Kopi", with: ["k1"], id: "kopi")
+            for id in ["tb", "mirai", "kopi"] { $0.setPinned(id, true) }
         }
         showIdle(rows: rows)
 
@@ -63,7 +64,7 @@ extension StatusHUD {
             }
         }
         let firstPaint = drawn()
-        let foldersKeepTheUsersOrder = firstPaint == ["[TB]", "  t1", "[Mirai]", "  m1", "  m2", "l1", "l2"]
+        let foldersKeepTheUsersOrder = firstPaint == ["[TB]", "  t1", "[Mirai]", "  m2", "  m1", "l2", "l1"]
         let hideAndWait = !firstPaint.contains("[Kopi]") && store.current.folder(id: "kopi") != nil
         let menusSurviveIndent = Dictionary(uniqueKeysWithValues: gridRowsForTesting)["m1"] != nil
 
@@ -93,7 +94,7 @@ extension StatusHUD {
         // below it, not only on its 28pt header.
         var folderDropsOnRows = false
         if let header = header(for: "tb"),
-           let member = gridLines.first(where: { $0.line.row?.id == "m2" })?.view,
+           let member = gridLines.first(where: { $0.line.row?.id == "m1" })?.view,
            let window = header.window {
             let low = member.convert(NSPoint(x: member.bounds.midX, y: member.bounds.minY + 3), to: nil)
             let start = header.convert(NSPoint(x: header.bounds.midX, y: header.bounds.midY), to: nil)
@@ -311,9 +312,26 @@ extension StatusHUD {
         projects.update {
             $0.create(name: "Tranquility Base", with: ["b0b3646b", "441562dc", "40b13260"], id: "tb")
             $0.create(name: "Mirai", with: ["98bcd108", "60b5dccf", "01a0a09c"], id: "mirai")
+            if name.hasPrefix("folders-activity") { $0.setPinned("mirai", true) }
             if name == "folders-collapsed" { $0.setCollapsed("tb", true) }
         }
         showIdle(rows: rows)
+        if name == "folders-activity-drop",
+           let source = gridLines.first(where: { $0.line.row?.id == "441562dc" })?.view,
+           let header = header(for: "tb"),
+           let index = gridDoc.arrangedSubviews.firstIndex(where: { $0 === header }), index > 0,
+           let window = source.window {
+            let gap = gridDoc.arrangedSubviews[index - 1]
+            let start = source.convert(NSPoint(x: 80, y: source.bounds.midY), to: nil)
+            let end = gap.convert(NSPoint(x: 80, y: gap.bounds.midY), to: nil)
+            if let event = NSEvent.mouseEvent(with: .leftMouseDragged, location: start, modifierFlags: [],
+                                             timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                             eventNumber: 0, clickCount: 1, pressure: 1) {
+                beginDrag(.row("441562dc"), view: source, event: event)
+                moveDrag(to: end)
+            }
+            return
+        }
         guard name == "folders-drag" || name == "folders-undo",
               let source = gridLines.first(where: { $0.line.row?.id == "ee3ef1b7" })?.view,
               let target = gridLines.first(where: { $0.line.row?.id == "5c0ffee1" })?.view,
