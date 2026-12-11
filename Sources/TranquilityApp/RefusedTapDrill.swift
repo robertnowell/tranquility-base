@@ -132,7 +132,7 @@ enum RefusedTapDrill {
             }
             try snapshot("after-refused-tap")
             try require(delegate.hud.titleLabel.stringValue.contains(name), "the real card names the tapped agent")
-            try require(delegate.lastAnnouncement?.summary.provider == "acceptance+stored", "the announcer loads the durable brief")
+            try require(delegate.lastAnnouncement?.brief.recap == message, "the announcer loads the durable brief")
             try require(delegate.hud.receiptIsShowing, "the account refusal remains visible with the message")
             try require(delegate.hud.currentTarget?.pid == nil, "the refused agent has no attached process")
             let log = (try? String(contentsOf: support.appendingPathComponent("app.log"), encoding: .utf8)) ?? ""
