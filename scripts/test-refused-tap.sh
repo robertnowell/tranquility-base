@@ -18,4 +18,5 @@ cleanup() {
 }
 trap cleanup EXIT
 swift build --product TranquilityApp >"$TB_REFUSED_TAP_OUTPUT/build.log" 2>&1
+git rev-parse HEAD >"$TB_REFUSED_TAP_OUTPUT/source-sha.txt"
 .build/debug/TranquilityApp --allow-second-instance --selftest-refused-tap 2>&1 | tee "$TB_REFUSED_TAP_OUTPUT/run.log"

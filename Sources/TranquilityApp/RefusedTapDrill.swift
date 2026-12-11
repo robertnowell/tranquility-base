@@ -127,7 +127,8 @@ enum RefusedTapDrill {
                 else { control.mouseUp(with: event) }
             }
             try await wait {
-                delegate.hud.currentTarget?.sessionId == id
+                delegate.hud.state.name == "speaking"
+                    && delegate.hud.currentTarget?.sessionId == id
                     && delegate.hud.face.body == message
                     && delegate.hud.receiptChip?.stringValue == StatusHUD.Receipt.notOpened(AppDelegate.accountRefusedChip).text
             }
