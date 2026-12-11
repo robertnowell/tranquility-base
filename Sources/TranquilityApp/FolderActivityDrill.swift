@@ -70,11 +70,17 @@ extension StatusHUD {
         }
         var leaveAtGap = false, movedAgentVisible = false, joinedMember = false, pairHasTwo = false
         var outsideIsNoDrop = false, previewSaysMoveOut = false, reorderedPins = false
+        var edgeScrolls = false, gapsReorderPins = false
         if !displayIsAsleep() {
             let bHeader = header(for: "b")!
             let at = gridDoc.arrangedSubviews.firstIndex { $0 === bHeader }!
             let gap = gridDoc.arrangedSubviews[at - 1]
             start("old")
+            let edge = gridScroll.convert(NSPoint(x: 80, y: gridScroll.bounds.minY + 2), to: nil)
+            let was = gridScroll.contentView.bounds.origin.y
+            scrollDragViewport(at: edge)
+            edgeScrolls = gridScroll.contentView.bounds.origin.y > was
+            scrollGridToTop()
             moveDrag(to: center(gap))
             leaveAtGap = gridDrag?.target == .leave && gap is FolderDropGapView
             previewSaysMoveOut = gridDrag?.hint?.stringValue == "Move out of folder"
@@ -112,6 +118,12 @@ extension StatusHUD {
             moveDrag(to: target.convert(NSPoint(x: 80, y: target.bounds.maxY - 2), to: nil))
             endDrag()
             reorderedPins = projects.current.folders.filter(\.pinned).map(\.id) == ["b", "a"]
+            let moving = self.header(for: "a")!
+            dragged(.folder("a"), view: moving, phase: .began, event: event(center(moving)))
+            moveDrag(to: center(gridDoc.arrangedSubviews[0]))
+            gapsReorderPins = gridDrag?.target == .reorder(folder: "b", after: false)
+            endDrag()
+            gapsReorderPins = gapsReorderPins && projects.current.folders.filter(\.pinned).map(\.id) == ["a", "b"]
         }
         SelfTest.report("folderActivity", [
             ("pinsFirst", pinsFirst), ("recentLooseBeforeFolder", recentLooseBeforeFolder),
@@ -127,7 +139,8 @@ extension StatusHUD {
                 ("gapBetweenFoldersMovesOut", leaveAtGap), ("dropSaysMoveOut", previewSaysMoveOut),
                 ("oldAgentRevealedAfterDrop", movedAgentVisible), ("pairContainsOnlyTwoAgents", pairHasTwo),
                 ("memberTargetJoinsItsFolder", joinedMember), ("outsideViewportCancels", outsideIsNoDrop),
-                ("manualDragReordersPins", reorderedPins),
+                ("manualDragReordersPins", reorderedPins), ("gapsAlsoReorderPins", gapsReorderPins),
+                ("viewportEdgeScrolls", edgeScrolls),
             ])
         }
     }

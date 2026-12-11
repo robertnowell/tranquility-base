@@ -304,7 +304,7 @@ extension StatusHUD {
             row("b0b3646b", "Tranquility-base audio clarity", .ready, 70),
             row("441562dc", "Agent grouping and project folders", .working, 95),
             row("40b13260", "Missing Agent card on click", .working, 60),
-            row("3295857f", "Arkady Media Agency ROI", .fault, 50),
+            row("3295857f", "Arkady Media Agency ROI", .fault, name.hasPrefix("folders-activity") ? 150 : 50),
             row("ee3ef1b7", "U Vape newsletter drafts", .working, 30),
             row("5c0ffee1", "U Vape checkout flow", .ready, 20),
             row("747e1cam", "747 El Camino lease notice", .ready, 10),

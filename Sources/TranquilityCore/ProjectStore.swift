@@ -4,8 +4,9 @@ import Foundation
 /// name, in what order, and whether each folder is collapsed.
 ///
 /// Ruled 29 Sep 2026 (`docs/rulings/ruling-project-folders.md`): drag an agent
-/// onto another and the two become a folder; folders sit above the loose rows;
-/// a folder whose agents all finish hides and waits, and goes away only when
+/// onto another and the two become a folder. Since 11 Dec only explicit pins
+/// sit above activity order. A folder with no displayed members hides and waits,
+/// and goes away only when
 /// the user drags its last agent out or deletes it.
 ///
 /// Membership is keyed by the conversation's ORIGIN id. `--resume` keeps a

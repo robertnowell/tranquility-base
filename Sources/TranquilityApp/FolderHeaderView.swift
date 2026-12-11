@@ -301,7 +301,7 @@ final class ChevronView: NSView {
 /// A root-level drop target between groups. Folder members have no gaps.
 final class FolderDropGapView: NSView {
     static let height: CGFloat = 12
-    override init(frame: NSRect) {
+    init(frame: NSRect, showsRule: Bool = true) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
@@ -309,6 +309,7 @@ final class FolderDropGapView: NSView {
         rule.wantsLayer = true
         rule.layer?.backgroundColor = StateLegend.Palette.hairlineSoft.cgColor
         rule.translatesAutoresizingMaskIntoConstraints = false
+        rule.isHidden = !showsRule
         addSubview(rule)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),

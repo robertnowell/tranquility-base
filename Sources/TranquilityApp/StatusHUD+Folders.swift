@@ -10,8 +10,8 @@ import TranquilityCore
 /// through the system drag session: the panel's background already accepts
 /// file drops (`DropSurfaceView`), and a row is not a file. Rows are never
 /// reordered by hand, since the grid computes the order, so a drop means one
-/// of three things only: onto the middle of a loose row (held a moment) makes
-/// a folder, anywhere on a folder joins it, the loose rows leave it.
+/// of three things: a held drop on a loose row makes a folder, a drop inside
+/// a folder joins it, and a gap between groups removes membership.
 
 /// The drag in flight.
 struct GridDrag {
@@ -62,10 +62,11 @@ extension StatusHUD {
         header.onRenameBegan = { [weak self] in self?.beginFolderRename() }
         header.onRenameEnded = { [weak self] name in self?.endFolderRename(folder.id, name: name) }
         header.onPin = { [weak self] in self?.toggleFolderPin(folder.id) }
-        if folder.pinned { header.onDrag = { [weak self, weak header] phase, event in
-            guard let self, let header else { return }
-            self.dragged(.folder(folder.id), view: header, phase: phase, event: event)
-        }
+        if folder.pinned {
+            header.onDrag = { [weak self, weak header] phase, event in
+                guard let self, let header else { return }
+                self.dragged(.folder(folder.id), view: header, phase: phase, event: event)
+            }
         }
         header.menu = folderMenu(folder)
         return header
@@ -223,7 +224,7 @@ extension StatusHUD {
     }
 
     func beginDrag(_ source: GridDrag.Source, view: NSView, event: NSEvent) {
-        guard gridDrag == nil, let content = panel?.contentView else { return }
+        guard gridDrag == nil, let content = surfaceView ?? panel?.contentView else { return }
         if case let .folder(id) = source, projects.current.folder(id: id)?.pinned != true { return }
         rowsHeld = true
         let image = NSImage(size: view.bounds.size)
@@ -258,8 +259,15 @@ extension StatusHUD {
     /// pointer rests still. Rebuilding remains held until the drop finishes.
     private func scrollWhileDragging(token: UUID) {
         guard let drag = gridDrag, drag.token == token else { return }
+        scrollDragViewport(at: drag.lastPoint)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.scrollWhileDragging(token: token)
+        }
+    }
+
+    func scrollDragViewport(at windowPoint: NSPoint) {
         let clip = gridScroll.contentView
-        let point = clip.convert(drag.lastPoint, from: nil)
+        let point = clip.convert(windowPoint, from: nil)
         let bounds = clip.bounds
         if point.x >= bounds.minX, point.x <= bounds.maxX {
             let delta: CGFloat = point.y < bounds.minY + 22 ? -12 : (point.y > bounds.maxY - 22 ? 12 : 0)
@@ -271,13 +279,10 @@ extension StatusHUD {
                 retarget()
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.scrollWhileDragging(token: token)
-        }
     }
 
     func moveDrag(to windowPoint: NSPoint) {
-        guard var drag = gridDrag, let content = panel?.contentView else { return }
+        guard var drag = gridDrag, let content = surfaceView ?? panel?.contentView else { return }
         let point = content.convert(windowPoint, from: nil)
         drag.ghost.setFrameOrigin(NSPoint(x: point.x - drag.grab.x, y: point.y - drag.grab.y))
         drag.lastPoint = windowPoint
@@ -339,9 +344,20 @@ extension StatusHUD {
                let block = folderBlock(owner) {
                 return (.reorder(folder: owner, after: windowPoint.y < block.midY), nil)
             }
-            if owner == nil, under?.line.row != nil,
-               let last = gridLines.compactMap({ $0.line.folder }).last(where: { $0.pinned && $0.id != moving })?.id {
-                return (.reorder(folder: last, after: true), nil)
+            // The visible gaps in the pinned section accept the same reorder
+            // as its headers. Gaps lower down never create a manual position.
+            if under == nil, gridDoc.arrangedSubviews.contains(where: {
+                $0 is FolderDropGapView && $0.convert($0.bounds, to: nil).contains(windowPoint)
+            }) {
+                let edges = gridLines.compactMap { $0.line.folder }.filter { $0.pinned && $0.id != moving }
+                    .flatMap { folder -> [(id: String, after: Bool, y: CGFloat)] in
+                        guard let block = folderBlock(folder.id) else { return [] }
+                        return [(folder.id, false, block.maxY), (folder.id, true, block.minY)]
+                    }
+                if let edge = edges.min(by: { abs($0.y - windowPoint.y) < abs($1.y - windowPoint.y) }),
+                   abs(edge.y - windowPoint.y) <= FolderDropGapView.height {
+                    return (.reorder(folder: edge.id, after: edge.after), nil)
+                }
             }
             return (nil, nil)
 
@@ -388,7 +404,7 @@ extension StatusHUD {
     }
 
     private func showInsertionBar(folder: String, after: Bool) {
-        guard let content = panel?.contentView, let block = folderBlock(folder) else { return }
+        guard let content = surfaceView ?? panel?.contentView, let block = folderBlock(folder) else { return }
         let bar = gridDrag?.bar ?? {
             let bar = NSView()
             bar.wantsLayer = true
@@ -441,7 +457,7 @@ extension StatusHUD {
         case .reorder?: text = "Reorder pinned folders"
         case nil: text = nil
         }
-        if let text, let content = panel?.contentView {
+        if let text, let content = surfaceView ?? panel?.contentView {
             let hint = gridDrag?.hint ?? NSTextField(labelWithString: text)
             hint.stringValue = text
             hint.font = StateLegend.Face.chrome(11)
@@ -456,7 +472,7 @@ extension StatusHUD {
     }
 
     private func positionDropHint() {
-        guard let drag = gridDrag, let hint = drag.hint, let content = panel?.contentView else { return }
+        guard let drag = gridDrag, let hint = drag.hint, let content = surfaceView ?? panel?.contentView else { return }
         let point = content.convert(drag.lastPoint, from: nil)
         hint.setFrameOrigin(NSPoint(x: max(0, min(content.bounds.width - hint.frame.width, point.x)),
                                     y: min(content.bounds.height - hint.frame.height, point.y + 24)))
@@ -469,6 +485,7 @@ extension StatusHUD {
         drag.bar?.removeFromSuperview()
         drag.hint?.removeFromSuperview()
         rowsHeld = false
+        gridScrolling = false
         switch (drag.source, drag.target) {
         case let (.row(id), target?):
             apply(target, to: id)

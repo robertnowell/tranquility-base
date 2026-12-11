@@ -3442,7 +3442,7 @@ final class StatusHUD: NSObject {
             row.menu = rowMenu(for: item)
             return row
         }
-        if !lines.isEmpty { add(FolderDropGapView(frame: .zero), height: FolderDropGapView.height) }
+        if !lines.isEmpty { add(FolderDropGapView(frame: .zero, showsRule: false), height: FolderDropGapView.height) }
         for (index, line) in lines.enumerated() {
             let item: SessionRow
             switch line {
@@ -3452,7 +3452,7 @@ final class StatusHUD: NSObject {
                 add(header, height: FolderHeaderView.height)
                 gridLines.append((header, line))
                 if changesGroup(after: index) {
-                    add(FolderDropGapView(frame: .zero), height: FolderDropGapView.height)
+                    add(FolderDropGapView(frame: .zero, showsRule: index + 1 < lines.count), height: FolderDropGapView.height)
                 }
                 continue
             case let .row(row, _):
@@ -3473,7 +3473,7 @@ final class StatusHUD: NSObject {
                 gridLines.append((row, line))
             }
             if changesGroup(after: index) {
-                add(FolderDropGapView(frame: .zero), height: FolderDropGapView.height)
+                add(FolderDropGapView(frame: .zero, showsRule: index + 1 < lines.count), height: FolderDropGapView.height)
             }
         }
         // The rows whose lamp is off, below the ones whose lamp is on. One
