@@ -146,12 +146,12 @@ final class RemoteRowsTests: XCTestCase {
         XCTAssertEqual(DeepLink.discussDestination(rowAction: .attachPane("tb-oc-a"), lamp: .fault, hasCompletedTurn: true), .agentPane("tb-oc-a"))
     }
 
-    /// Every local row keeps the door it always had, which is what makes this
-    /// a default rather than a migration.
-    func testALocalRowStillGoesToItsTerminal() {
+    /// A local row retains its explicit terminal door, while its ordinary
+    /// tap opens a reply card even before the first recorded answer.
+    func testALocalRowKeepsItsDoorAndOpensAReplyCard() {
         let local = SessionRow(id: "l", name: "n", aux: "a", lamp: .working)
         XCTAssertEqual(local.door, .terminal)
-        XCTAssertEqual(SessionRow.action(for: local), .goToAgent)
+        XCTAssertEqual(SessionRow.action(for: local), .announce)
     }
 
     // MARK: - Naming

@@ -271,10 +271,9 @@ final class GridRowsTests: XCTestCase {
     /// The row Robert tapped: a session he had replied to. The delivered reply
     /// took it out of the waiting list, so it is drawn by the quiet band with
     /// `read == .none`, working on the reply (blue), and its turn is still in
-    /// the store. The tap must open the card; the door is for a session that
-    /// has never finished a turn, which the quiet band also draws, with the
-    /// same read state. So the read state cannot be the routing fact, and the
-    /// row carries the store's answer instead, in every band.
+    /// the store. The row still states whether a recorded turn exists.
+    /// Since 15 Dec, both local rows open a card: the recorded answer when
+    /// present, or an invitation when the agent has never finished a turn.
     func testAnAnsweredBlueRowInTheQuietBandOpensItsCard() {
         let answered = A, unspoken = B
         let rows = GridAssembler.rows(
@@ -291,7 +290,7 @@ final class GridRowsTests: XCTestCase {
         XCTAssertEqual(u?.lamp, .working)
         XCTAssertEqual(u?.read, ReadState.none, "same read state, different fact")
         XCTAssertEqual(u?.hasRecordedTurn, false)
-        XCTAssertEqual(u.map { SessionRow.action(for: $0) }, .goToAgent, "nothing to read yet: the door")
+        XCTAssertEqual(u.map { SessionRow.action(for: $0) }, .announce, "no answer yet: a reply card")
     }
 
     /// Every band states the fact from the one set, so the answer does not
