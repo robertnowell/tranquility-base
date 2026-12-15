@@ -9,6 +9,29 @@ final class AgentHandoffTests: XCTestCase {
         .init(id: "opencode", name: "OpenCode", glyph: "○", standing: .ready),
     ]
 
+    /// 15 Dec 2026: "That agent is no longer available to hand off", of an
+    /// agent whose conversation and folder were both on disk. A handoff
+    /// needs neither a process nor a sign-in from its source.
+    func testAStoppedAgentIsStillASourceAndARunningOneAnswersFirst() {
+        func stored(_ id: String, cwd: String?, harness: String) -> SessionDiscovery.Session {
+            SessionDiscovery.Session(sessionId: id, cwd: cwd, transcriptPath: "/tmp/t.jsonl", title: nil,
+                                     lastActivityAt: Date(), answered: false, activity: nil,
+                                     liveness: .gone, revivable: true, harness: harness)
+        }
+        let running = LiveSession(pid: 1, sessionId: "live", cwd: "/tmp/live", status: "idle",
+                                  name: nil, waitingFor: nil)
+        let disk = ["live": stored("live", cwd: "/tmp/older", harness: "claude-code"),
+                    "stopped": stored("stopped", cwd: "/tmp/stopped", harness: "codex")]
+        func source(_ id: String) -> AgentHandoff.Source? {
+            AgentHandoff.source(sessionId: id, running: { [running] }, onDisk: { disk[$0] })
+        }
+        XCTAssertEqual(source("stopped"), .init(harness: "codex", directory: "/tmp/stopped"),
+                       "a stopped agent is read from disk")
+        XCTAssertEqual(source("live"), .init(harness: "claude-code", directory: "/tmp/live"),
+                       "a running agent's own record wins")
+        XCTAssertNil(source("never"), "no conversation on disk is nothing to hand off")
+    }
+
     func testEveryReadyAgentIsADestinationIncludingTheSourcesOwnKind() {
         let offered = AgentHandoff.destinations(ready: roster)
         XCTAssertEqual(offered.map(\.harness), ["claude-code", "crobot", "opencode"])

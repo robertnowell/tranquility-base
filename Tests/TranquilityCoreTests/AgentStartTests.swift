@@ -32,14 +32,19 @@ final class AgentStartTests: XCTestCase {
         stranger: ResumeGuard.Holder? = nil, starts: Counter,
         resume: Result<TmuxPaneAddress, ScriptError>? = nil,
         attach: Result<SessionLauncher.CodexResumeOutcome, ScriptError> = .success(.attached(tty: "/dev/ttys998")),
-        adopt: TmuxPaneAddress? = nil, pid: Int? = 4242
+        adopt: TmuxPaneAddress? = nil, pid: Int? = 4242,
+        startsSignedOut: Counter? = nil
     ) -> AgentStart.Witness {
         let resumed = resume ?? .success(pane)
         return AgentStart.Witness(
             discover: { _ in found },
             ownsLiveProcess: { _ in owns },
             stranger: { _, _ in stranger },
-            resume: { _, _ in starts.bump(); return resumed },
+            resume: { _, _, whenSignedOut in
+                starts.bump()
+                if whenSignedOut == .startsForSignIn { startsSignedOut?.bump() }
+                return resumed
+            },
             attach: { _, _ in starts.bump(); return attach },
             adopt: { _, _ in adopt },
             awaitPid: { _ in pid })
@@ -176,6 +181,44 @@ final class AgentStartTests: XCTestCase {
             witness: witness(row(other, .gone, harness: codex), starts: Counter(),
                              attach: .failure(refused)))
         XCTAssertEqual(attached, .refused(.account(reason: sentence, harness: codex), cwd: here))
+    }
+
+    /// 15 Dec 2026: an account that is signed out. The one refusal a terminal
+    /// repairs, so it is not `.account`: it names the account, and a reply
+    /// is told which door signs in.
+    func testASignedOutAccountIsItsOwnRefusalThatNamesTheAccountAndTheDoor() {
+        let refused = ScriptError(message: "Account 2 is signed out.", worthRetrying: false,
+                                  accountRefused: true, signedOutAccount: "Account 2")
+        let outcome = AgentStart.ensureRunning(
+            sessionId: id(), unasked: true,
+            witness: witness(row(id(), .gone), starts: Counter(), resume: .failure(refused)))
+        XCTAssertEqual(outcome, .refused(.signedOut(account: "Account 2", harness: claude), cwd: here))
+        XCTAssertEqual(outcome.word, "refused")
+        XCTAssertEqual(outcome.reason, "Account 2 is signed out")
+        guard case .refused(let said) = outcome.forReply else {
+            return XCTFail("a reply to a signed-out agent keeps its words")
+        }
+        XCTAssertTrue(said.hasPrefix("Account 2 is signed out."))
+        XCTAssertTrue(said.contains("Go to Agent"), "it names the door")
+        XCTAssertTrue(said.contains("/login"), "and what to type there")
+    }
+
+    /// Every door asks the launcher to refuse a signed-out account. Only a
+    /// caller that says so starts one, because only that caller opens the
+    /// terminal where the person signs in.
+    func testOnlyTheDoorThatAsksStartsASignedOutAccount() {
+        let signedOutStarts = Counter()
+        _ = AgentStart.ensureRunning(
+            sessionId: id(), unasked: false,
+            witness: witness(row(id(), .gone), starts: Counter(), startsSignedOut: signedOutStarts))
+        XCTAssertEqual(signedOutStarts.count, 0, "a tap does not start a signed-out account")
+
+        let other = id() + "-go-to-agent"
+        let outcome = AgentStart.ensureRunning(
+            sessionId: other, unasked: false, whenSignedOut: .startsForSignIn,
+            witness: witness(row(other, .gone), starts: Counter(), startsSignedOut: signedOutStarts))
+        XCTAssertEqual(signedOutStarts.count, 1)
+        XCTAssertEqual(outcome, .started(how: .resumed, pane: pane, pid: 4242, cwd: here))
     }
 
     /// A launch that failed for another reason is still a failed launch.
