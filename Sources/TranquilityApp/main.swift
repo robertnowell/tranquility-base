@@ -1158,6 +1158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // no hotkey tap, no model.
         if CommandLine.arguments.contains("--selftest-agent-names") {
             intakeTimer?.invalidate(); intakeTimer = nil
+            continuedNamesDrill()
             hud.agentNamesDrill()
             NSApp.terminate(nil)
             return
@@ -2170,6 +2171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             permissionSurfacesDrill()
             transcriptionNoSpeechDrill()
             refusedStartDrill()
+            continuedNamesDrill()
             beatPileUpDrill()
             hud.selfTest()
             // Before selfTestPendingSend: that one holds the panel for five more

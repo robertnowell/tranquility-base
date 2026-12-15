@@ -197,7 +197,13 @@ public struct Coordinator: Sendable {
     public nonisolated(unsafe) static var onContinuationSent:
         (@Sendable (_ sessionId: String, _ continuation: AgentHandoff.Continuation) -> Void)?
 
+    /// Includes ordinary first messages to native forks and provider clones,
+    /// which carry no pasted handoff to identify them.
+    public nonisolated(unsafe) static var onMessageSent:
+        (@Sendable (_ sessionId: String, _ message: String) -> Void)?
+
     static func noteContinuation(_ message: String, sessionId: String) {
+        onMessageSent?(sessionId, message)
         guard let hook = onContinuationSent,
               let continuation = AgentHandoff.continuation(in: message) else { return }
         hook(sessionId, continuation)

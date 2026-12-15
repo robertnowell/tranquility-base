@@ -2665,7 +2665,16 @@ final class StatusHUD: NSObject {
         // residue class render()'s baseline exists to make impossible.
         gridFooter.isHidden = true; controlsSticky.isHidden = true; voiceSticky.isHidden = true
         stripLabel.stringValue = ""
-        voiceList.isHidden = true; waitingRows.isHidden = true
+        voiceList.isHidden = true
+        // Hiding the grid, even within one render, ends its field editor.
+        // Derive visibility once so a refresh cannot commit a partial rename.
+        let showsGridRows: Bool
+        switch state {
+        case .idle: showsGridRows = face.grid
+        case .searching: showsGridRows = !(searchList?.showsResults ?? false)
+        default: showsGridRows = false
+        }
+        waitingRows.isHidden = !showsGridRows
         // The one widget the baseline does NOT hide by default. Every other view
         // here belongs to a face; the orb belongs to the mode, so it is visible
         // on the grid, on a card, on settings, on a failure — anywhere, for as
@@ -2697,7 +2706,8 @@ final class StatusHUD: NSObject {
         // ends it the moment the face changes.
         switch state {
         case .searching, .settings: break
-        default: if !pasteArmed { releaseKeyboard() }
+        default:
+            if !pasteArmed && !(showsGridRows && hasGridNameEditor) { releaseKeyboard() }
         }
         gearButton.isHidden = false; backButton.isHidden = true
         // Only the grid can be collapsed: a card is a conversation in progress

@@ -186,10 +186,19 @@ extension StatusHUD {
 
     /// A held grid whose gesture ended without telling us: the button is up
     /// with a drag still recorded (the panel hid mid-drag, the mouse-up went
-    /// to another window), or a rename left open for two minutes. Without
-    /// this the grid would stop repainting for good.
+    /// to another window). A live name editor owns its hold until the user
+    /// finishes, regardless of how long the edit takes.
+    var hasGridNameEditor: Bool {
+        guard panel != nil else { return false }
+        return shownGridRowViews.contains { $0.editorForTesting?.window === panel && $0.editorForTesting != nil }
+            || gridLines.compactMap { $0.view as? FolderHeaderView }.contains {
+                $0.editorForTesting?.window === panel && $0.editorForTesting != nil
+            }
+    }
+
     func heldGridIsStale() -> Bool {
         if gridDrag != nil { return NSEvent.pressedMouseButtons & 1 == 0 }
+        if hasGridNameEditor { return false }
         return Date().timeIntervalSince(rowsHeldSince) > 120
     }
 

@@ -23,6 +23,48 @@ extension AppDelegate {
                 self?.nameContinuedAgent(sessionId, continuation)
             }
         }
+        Coordinator.onMessageSent = { [weak self] sessionId, message in
+            Task { @MainActor in
+                self?.nameFromDeliveredMessage(sessionId, message: message)
+            }
+        }
+    }
+
+    func nameFromDeliveredMessage(_ sessionId: String, message: String,
+                                  names: AgentNameStore = .shared, useModel: Bool = true) {
+        guard AgentHandoff.continuation(in: message) == nil,
+              let source = names.current.entry(for: sessionId,
+                origin: SessionLineage.lastKnownOrigin)?.pendingSourceName else { return }
+        nameContinuedAgent(sessionId, .init(sourceName: source, sourceSessionId: "",
+                                          instruction: message), names: names, useModel: useModel)
+    }
+
+    func continuedNamesDrill() {
+        let wasSuppressed = Track.suppressed
+        Track.suppressed = true
+        defer { Track.suppressed = wasSuppressed }
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tb-clone-names-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let names = AgentNameStore(url: scratch.appendingPathComponent("names.json"))
+        let clone = AgentHandoff.Continuation(sourceName: "Previous work", sourceSessionId: "source")
+        nameContinuedAgent("drill-clone-name", clone, names: names, useModel: false)
+        let pending = names.current.entry(for: "drill-clone-name")?.pendingSourceName == "Previous work"
+        // Reload before delivery, like an app restart between launch and reply.
+        let reloaded = AgentNameStore(url: names.url)
+        nameFromDeliveredMessage("drill-clone-name", message: "Fix rename focus", names: reloaded, useModel: false)
+        let first = reloaded.name(for: "drill-clone-name") == "Fix rename focus"
+        nameFromDeliveredMessage("drill-clone-name", message: "Now something different", names: reloaded, useModel: false)
+        let once = reloaded.name(for: "drill-clone-name") == "Fix rename focus"
+        nameContinuedAgent("drill-clone-manual", clone, names: reloaded, useModel: false)
+        reloaded.update { $0.give("My chosen name", to: "drill-clone-manual", source: .user) }
+        nameFromDeliveredMessage("drill-clone-manual", message: "Replace this", names: reloaded, useModel: false)
+        SelfTest.report("cloneFirstMessage", [
+            ("launchWaitsForTheFirstInstruction", pending),
+            ("firstMessageNamesItAfterRelaunch", first),
+            ("laterMessagesDoNotRenameIt", once),
+            ("aManualNameWins", reloaded.name(for: "drill-clone-manual") == "My chosen name"),
+        ])
     }
 
     /// An agent started with "Continue work with" has just received its
@@ -32,7 +74,7 @@ extension AppDelegate {
     /// An agent a provider started (OpenCode, any protocol agent) from
     /// "Continue work with". Its handoff went as the brief, alone, so there
     /// is no instruction to name it by yet: it takes its source's folder and
-    /// its source's name with a number.
+    /// a temporary name until the user's first instruction arrives.
     func noteProviderContinuation(_ sessionId: String, brief: Brief) {
         guard let continuation = AgentHandoff.continuation(in: brief.prompt) else { return }
         fileContinuedAgent(sessionId, continuation)
@@ -49,8 +91,8 @@ extension AppDelegate {
     ///
     /// Every continuation is filed here, which also puts a pasted-log one in
     /// its folder before its first message instead of after. Only a fork is
-    /// named here, with its source's name and a number, the way a provider's
-    /// continuation is: a pasted-log agent is still named from the
+    /// given a temporary name here, the way a provider's continuation is.
+    /// Both await their first instruction. A pasted-log agent is named from the
     /// instruction its first message carries.
     func noteLaunchedContinuation(_ sessionId: String, _ continuation: AgentHandoff.Continuation,
                                   carriesHandoff: Bool, shownAs cardName: String? = nil) {
@@ -91,20 +133,21 @@ extension AppDelegate {
     /// from the instruction the user gave AFTER the handoff, and stored where
     /// it outranks the harness's title.
     ///
-    /// Once per agent: a name already given, by the user or by an earlier
-    /// call, is left alone.
+    /// Once per agent: the first instruction replaces a provisional name.
+    /// A final automatic name or a name the user typed is left alone.
     func nameContinuedAgent(_ sessionId: String, _ continuation: AgentHandoff.Continuation,
                             names: AgentNameStore = .shared, useModel: Bool = true,
                             shownAs cardName: String? = nil) {
         let origin = SessionLineage.lastKnownOrigin
-        guard names.current.entry(for: sessionId, origin: origin) == nil else { return }
+        let previous = names.current.entry(for: sessionId, origin: origin)
+        guard previous == nil || previous?.pendingSourceName != nil else { return }
         let taken = hud.namesOnTheGrid + names.current.names.values.map(\.name)
         // The name its card already showed, unless another agent took that
         // name while this one was starting: two clones of one source, begun
         // together, both open on the same number.
         let fallback = cardName.flatMap { AgentNamer.collides($0, with: taken) ? nil : $0 }
             ?? AgentNamer.fallback(sourceName: continuation.sourceName, taken: taken)
-        let instruction = continuation.instruction
+        let instruction = AgentNamer.userInstruction(in: continuation.instruction)
 
         func give(_ name: String, by how: String) {
             let took = names.update { $0.give(name, to: sessionId, source: .auto, origin: origin) }
@@ -114,13 +157,18 @@ extension AppDelegate {
             if case .idle = hud.state { showIdleGrid() }
         }
 
-        // Nothing to name it by: the handoff was sent alone. The number is
-        // the honest name, and it is given now so the row never wears its
-        // source's.
-        guard useModel, !instruction.isEmpty else {
-            give(fallback, by: instruction.isEmpty ? "number" : "number_no_model")
+        // A launch or a handoff alone is context, not the user's first task.
+        // Persist the pending name through app restarts and session rekeys.
+        guard !instruction.isEmpty else {
+            names.update { $0.awaitFirstInstruction(for: sessionId,
+                sourceName: continuation.sourceName, temporaryName: fallback, origin: origin) }
             return
         }
+        let immediate = AgentNamer.instructionName(instruction)
+        guard !immediate.isEmpty else { return }
+        give(immediate, by: "first_message")
+        let expected = names.current.entry(for: sessionId, origin: origin)
+        guard useModel else { return }
         Task.detached(priority: .utility) { [weak self] in
             var proposed: String?
             let openRouter = OpenRouterSummaryProvider(timeout: 6)
@@ -139,8 +187,8 @@ extension AppDelegate {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 // The user may have renamed it while the model was thinking.
-                guard names.current.entry(for: sessionId, origin: origin) == nil else { return }
-                if let proposed { give(proposed, by: "model") } else { give(fallback, by: "number") }
+                guard names.current.entry(for: sessionId, origin: origin) == expected else { return }
+                if let proposed { give(proposed, by: "model") }
             }
         }
     }

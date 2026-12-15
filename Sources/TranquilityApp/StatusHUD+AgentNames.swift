@@ -131,6 +131,17 @@ extension StatusHUD {
         let editing = gridRowView(for: "drill-names-b")
         let took = panel?.acceptsKey == true && rowsHeld && editing?.editorForTesting != nil
         let opensOnTheCurrentName = editing?.editorForTesting?.stringValue == "YouVape email flows"
+        let field = editing?.editorForTesting
+        let caret = field?.currentEditor() as? NSTextView
+        caret?.string = "YouVape draft name"
+        caret?.setSelectedRange(NSRange(location: 8, length: 5))
+        rowsHeldSince = Date().addingTimeInterval(-180)
+        for _ in 0..<3 { showIdle(rows: face.sessionRows, because: "rename refresh drill") }
+        let refreshKeepsTheEditor = field != nil && gridRowView(for: "drill-names-b") === editing
+            && editing?.editorForTesting === field && field?.currentEditor() === caret
+            && panel?.firstResponder === caret && caret?.string == "YouVape draft name"
+            && caret?.selectedRange() == NSRange(location: 8, length: 5)
+            && names.current.entry(for: "drill-names-b") == nil && rowsHeld
         editing?.editorForTesting?.stringValue = "  YouVape flow revenue\n"
         editing?.finishRename(keep: true)
         let kept = names.current.entry(for: "drill-names-b")
@@ -153,6 +164,16 @@ extension StatusHUD {
         member?.finishRename(keep: true)
         let folderMemberRenames = names.current.name(for: "drill-names-c") == "Mirai button colour"
             && folders.current.folder(of: "drill-names-c")?.id == "mirai"
+
+        let folder = header(for: "mirai")
+        folder?.beginRename()
+        let folderEditor = folder?.editorForTesting?.currentEditor()
+        rowsHeldSince = Date().addingTimeInterval(-180)
+        showIdle(rows: face.sessionRows, because: "folder rename refresh drill")
+        let folderRefreshKeepsTheEditor = folderEditor != nil && header(for: "mirai") === folder
+            && folder?.editorForTesting?.currentEditor() === folderEditor
+            && panel?.firstResponder === folderEditor && rowsHeld
+        folder?.finishRename(keep: false)
 
         // An automatic name does not replace the typed one, and clearing the
         // field hands the name back to the harness.
@@ -222,10 +243,30 @@ extension StatusHUD {
         let survivesARelaunch = AgentNameStore(url: names.url).current.name(for: "drill-names-c")
             == "Mirai button colour"
 
+        // Exercise the real tap and menu callbacks without opening Terminal.
+        let savedPick = onPickWaiting, savedGo = onGoToSession
+        var cards: [String] = [], terminals: [String] = []
+        onPickWaiting = { cards.append($0) }
+        onGoToSession = { terminals.append($0) }
+        let silent = SessionRow(id: "drill-silent", name: "Silent agent", aux: "", lamp: .running)
+        let amber = SessionRow(id: "drill-amber", name: "Needs help", aux: "", lamp: .fault)
+        showIdle(rows: [silent, amber])
+        rowPicked(silent, face: "drill")
+        let silentOpensCard = cards == [silent.id] && terminals.isEmpty
+        rowPicked(amber, face: "drill")
+        let amberOpensTerminal = terminals == [amber.id]
+        let door = gridRowView(for: silent.id)?.menu?.items.first { $0.title == "Go to agent" }
+        if let door { _ = door.target?.perform(door.action, with: door) }
+        let explicitDoorOpensTerminal = terminals == [amber.id, silent.id]
+        onPickWaiting = savedPick
+        onGoToSession = savedGo
+
         SelfTest.report("agent-names", [
             ("renameIsOnTheRowMenu", offered),
             ("itOpensOnTheCurrentName", opensOnTheCurrentName),
             ("itTakesTheKeyboardAndHoldsTheGrid", took),
+            ("refreshKeepsDraftSelectionAndFocusPastTwoMinutes", refreshKeepsTheEditor),
+            ("folderRenameAlsoKeepsFocus", folderRefreshKeepsTheEditor),
             ("returnKeepsTheName", kept),
             ("theRowWearsItAtOnce", rowWearsIt),
             ("theKeyboardAndTheGridAreGivenBack", gaveBack),
@@ -241,6 +282,9 @@ extension StatusHUD {
             ("aHandoffSentAloneStillFiles", handoffAloneStillFiles),
             ("aForkWithNoHandoffMessageStillFiles", forkStillFiles),
             ("aContinuationsCardNamesTheCloneAndItsSource", cardNamesTheCloneAndItsSource),
+            ("aSilentAgentOpensAReplyCard", silentOpensCard),
+            ("amberStillOpensTerminal", amberOpensTerminal),
+            ("explicitGoToAgentStillOpensTerminal", explicitDoorOpensTerminal),
         ])
     }
 }

@@ -86,7 +86,7 @@ final class SessionRowTests: XCTestCase {
         // the door, exactly as green does.
         XCTAssertEqual(SessionRow.action(for: row(lamp: .working, read: .opened)), .announce)
         XCTAssertEqual(SessionRow.action(for: row(lamp: .working, read: .unread)), .announce)
-        XCTAssertEqual(SessionRow.action(for: row(lamp: .working, read: .none, spoke: false)), .goToAgent)
+        XCTAssertEqual(SessionRow.action(for: row(lamp: .working, read: .none, spoke: false)), .announce)
     }
 
     /// 21 Sep: answered is not unspoken. A delivered reply takes the session
@@ -97,8 +97,8 @@ final class SessionRowTests: XCTestCase {
         for lamp: Lamp in [.working, .running, .ready] {
             XCTAssertEqual(SessionRow.action(for: row(lamp: lamp, read: .none, spoke: true)), .announce,
                            "\(lamp), answered, must open the card")
-            XCTAssertEqual(SessionRow.action(for: row(lamp: lamp, read: .none, spoke: false)), .goToAgent,
-                           "\(lamp), never spoke, takes the door")
+            XCTAssertEqual(SessionRow.action(for: row(lamp: lamp, read: .none, spoke: false)), .announce,
+                           "\(lamp), never spoke, opens a reply card")
         }
         // And the same through a remote door: the spool wrote its turns.
         let door = SessionRow.Door.pane("tb-oc-ses_1")
@@ -113,7 +113,7 @@ final class SessionRowTests: XCTestCase {
     func testTapOnQuietOpensTheCardWhenItHasOne() {
         // Same ruling, same shape, for the quiet lamp.
         XCTAssertEqual(SessionRow.action(for: row(lamp: .running, read: .opened)), .announce)
-        XCTAssertEqual(SessionRow.action(for: row(lamp: .running, read: .none, spoke: false)), .goToAgent)
+        XCTAssertEqual(SessionRow.action(for: row(lamp: .running, read: .none, spoke: false)), .announce)
     }
 
     func testOnlyAmberGoesStraightToTheAgent() {
@@ -343,9 +343,9 @@ final class SessionRowTests: XCTestCase {
     ///
     /// `isLive` left on 30 Nov 2026 (ruling 6). `hasDoor` holds what Go to
     /// Agent and End Session hang off now.
-    func testAGreenRowWithNothingToAnnounceGetsItsDoorAndCanBeOpened() {
+    func testAGreenRowWithNothingToAnnounceGetsAReplyCardAndKeepsItsDoor() {
         let silent = SessionRow(id: "s", name: "s", aux: "", lamp: .ready, read: .none)
-        XCTAssertEqual(SessionRow.action(for: silent), .goToAgent)
+        XCTAssertEqual(SessionRow.action(for: silent), .announce)
         XCTAssertTrue(SessionRow.hasDoor(silent))
         let heard = SessionRow(id: "h", name: "h", aux: "", lamp: .ready, read: .opened,
                                hasRecordedTurn: true)

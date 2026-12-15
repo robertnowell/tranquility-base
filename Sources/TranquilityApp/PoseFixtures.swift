@@ -119,6 +119,21 @@ extension StatusHUD {
         case "folders", "folders-collapsed", "folders-drag", "folders-undo", "folders-activity", "folders-activity-drop":
             poseFolders(name)
 
+        case "agent-rename-refresh":
+            let scratch = FileManager.default.temporaryDirectory
+                .appendingPathComponent("tb-rename-pose-\(UUID().uuidString)")
+            projects = ProjectStore(url: scratch.appendingPathComponent("projects.json"))
+            agentNames = AgentNameStore(url: scratch.appendingPathComponent("names.json"))
+            onAgentRenamed = nil
+            showIdle(rows: [.init(id: "rename-pose", name: "Agent rename repair", aux: "preview",
+                                 lamp: .ready, hasRecordedTurn: true)])
+            beginAgentRename("rename-pose")
+            let editor = gridRowView(for: "rename-pose")?.editorForTesting?.currentEditor() as? NSTextView
+            editor?.string = "Keep typing through refreshes"
+            editor?.setSelectedRange(NSRange(location: 5, length: 6))
+            rowsHeldSince = Date().addingTimeInterval(-180)
+            showIdle(rows: face.sessionRows, because: "rename snapshot refresh")
+
         case "grid":
             showIdle(rows: [
                 .init(id: "s1", name: "Validate hero image binding",

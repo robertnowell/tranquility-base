@@ -82,6 +82,16 @@ public enum LaunchGreeting {
     /// `+stored` suffix the restore path adds makes that legible in the log.
     public static let provider = "greeting"
 
+    /// An existing local conversation without a recorded answer still needs
+    /// a reply target. Never replace a real answer with this invitation.
+    @discardableResult
+    public static func recordInvitationIfNeeded(sessionId: String, directory: String,
+                                                store: QueueStore) throws -> Int64? {
+        guard try store.latestStop(for: sessionId) == nil else { return nil }
+        return try record(sessionId: sessionId, directory: directory,
+                          line: "What would you like this agent to do next?", store: store)
+    }
+
     /// The card, and — through `recap` — the spoken line, exactly.
     ///
     /// `recap` rather than `topic` + `happened` + `question`: `spokenText()`

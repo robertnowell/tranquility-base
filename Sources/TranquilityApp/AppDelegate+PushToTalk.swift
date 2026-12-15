@@ -676,6 +676,26 @@ extension AppDelegate {
             // the retiring reply landing the same second, five seconds too late.
             _ = try? coordinator.intake()
 
+            // A non-amber local row opens its card even before its first Stop.
+            // The invitation is a stored reply target, not a reason to open
+            // Terminal. Resolve the transcript and write the store off-main.
+            if let eventId, agents?.snapshot.agent(eventId) == nil, let queue = store {
+                do {
+                    try await Task.detached {
+                        guard try queue.latestStop(for: eventId) == nil else { return }
+                        let known = SessionDiscovery.discover().sessions.first { $0.sessionId == eventId }
+                            ?? SessionDiscovery.archived(sessionId: eventId)
+                        guard let directory = known?.cwd else { return }
+                        try LaunchGreeting.recordInvitationIfNeeded(sessionId: eventId,
+                                                                   directory: directory, store: queue)
+                    }.value
+                } catch {
+                    Permissions.log("announce: could not prepare the reply card: \(error)")
+                }
+                guard !Task.isCancelled else { return }
+                startWhileYouSpeak(.session(eventId))
+            }
+
             // The emptiness check runs HERE, after Preparing has painted, with the
             // probe warmed off-main. It used to run before anything was shown, so a
             // press sat on a frozen panel for the length of a subprocess call and a

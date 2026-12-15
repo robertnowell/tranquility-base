@@ -154,6 +154,25 @@ final class LaunchGreetingTests: XCTestCase {
 
     // MARK: - The voice
 
+    func testAnExistingConversationGetsOneReplyTargetWithoutAMessage() throws {
+        XCTAssertNotNil(try LaunchGreeting.recordInvitationIfNeeded(
+            sessionId: "existing", directory: "/tmp/work", store: store))
+        XCTAssertNil(try LaunchGreeting.recordInvitationIfNeeded(
+            sessionId: "existing", directory: "/tmp/work", store: store))
+        let waiting = try store.waitingSessions()
+        XCTAssertEqual(waiting.map(\.sessionId), ["existing"])
+        XCTAssertNil(try store.events().first?.lastAssistantMessage)
+    }
+
+    func testAnInvitationCannotReplaceTheRecordedAnswer() throws {
+        let recorded = try XCTUnwrap(LaunchGreeting.record(
+            sessionId: "existing", directory: "/tmp/work", line: "The previous answer", store: store))
+        XCTAssertNil(try LaunchGreeting.recordInvitationIfNeeded(
+            sessionId: "existing", directory: "/tmp/work", store: store))
+        XCTAssertEqual(try store.latestStop(for: "existing")?.latestId, recorded)
+        XCTAssertEqual(try store.events().count, 1)
+    }
+
     /// The greeting speaks before the session exists, so it has to be able to
     /// ask what voice that session is GOING to get — otherwise an agent
     /// introduces itself as one person and answers as another.

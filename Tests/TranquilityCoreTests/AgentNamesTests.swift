@@ -3,6 +3,41 @@ import XCTest
 
 final class AgentNamesTests: XCTestCase {
 
+    func testACloneWaitsForItsOwnMessageAcrossRelaunchAndRekey() throws {
+        var book = AgentNameBook()
+        book.awaitFirstInstruction(for: "clone", sourceName: "Old work", temporaryName: "Old work 2")
+        book = try JSONDecoder().decode(AgentNameBook.self, from: JSONEncoder().encode(book))
+        book.rekey(from: "clone", to: "resumed")
+        XCTAssertEqual(book.entry(for: "resumed")?.pendingSourceName, "Old work")
+        book.give(AgentNamer.instructionName("Fix the agent rename focus"), to: "resumed", source: .auto)
+        XCTAssertEqual(book.name(for: "resumed"), "Fix the agent rename focus")
+        XCTAssertNil(book.entry(for: "resumed")?.pendingSourceName)
+    }
+
+    func testManualRenameAndClearRemovePendingNaming() {
+        var book = AgentNameBook()
+        book.awaitFirstInstruction(for: "clone", sourceName: "Old work", temporaryName: "Old work 2")
+        book.give("My name", to: "clone", source: .user)
+        book.awaitFirstInstruction(for: "clone", sourceName: "Old work", temporaryName: "Old work 3")
+        XCTAssertEqual(book.entry(for: "clone"), .init(name: "My name", source: .user))
+        XCTAssertNil(book.entry(for: "clone")?.pendingSourceName)
+        book.clear("clone")
+        XCTAssertNil(book.entry(for: "clone"))
+    }
+
+    func testOlderNameFilesDecodeWithoutPendingMetadata() throws {
+        let data = Data(#"{"names":{"agent":{"name":"Existing","source":"user"}}}"#.utf8)
+        let book = try JSONDecoder().decode(AgentNameBook.self, from: data)
+        XCTAssertEqual(book.entry(for: "agent"), .init(name: "Existing", source: .user))
+    }
+
+    func testFirstMessageNameUsesTheUsersWordsAndRemainsShort() {
+        XCTAssertEqual(AgentNamer.instructionName("[assistant]: Continue the old work? [user]: Fix rename focus."),
+                       "Fix rename focus")
+        XCTAssertLessThanOrEqual(AgentNamer.instructionName(String(repeating: "longword ", count: 40)).count, 60)
+        XCTAssertEqual(AgentNamer.instructionName("  \n "), "")
+    }
+
     private func scratch() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("tb-agent-names-\(UUID().uuidString)", isDirectory: true)

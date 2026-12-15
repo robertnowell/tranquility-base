@@ -378,6 +378,10 @@ public struct SessionRow: Equatable, Sendable {
     }
 
     public static func action(for row: SessionRow) -> RowAction {
+        // 15 Dec: opening a local conversation does not request its terminal.
+        // With no recorded turn, the app supplies a reply card. Amber keeps
+        // its existing door, as does the explicit Go to Agent action.
+        if row.lamp != .fault, row.door == .terminal { return .announce }
         switch row.lamp {
         // ONLY AMBER GOES STRAIGHT TO THE AGENT (ruled 15 Sep 2026). Amber
         // means needs you, and the terminal is where; nothing on a card can
