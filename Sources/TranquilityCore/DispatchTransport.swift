@@ -392,12 +392,19 @@ public struct ScriptError: Error, Sendable, CustomStringConvertible {
     /// answered with a command for the clipboard, four times, and the
     /// sentence that named the cause reached the log only.
     public let accountRefused: Bool
+    /// The label of the saved account, when the launch was refused because
+    /// that account is signed out. Its own value because this refusal has a
+    /// door the others do not: the agent starts signed out when a person
+    /// asked for its terminal, and signs in there (15 Dec 2026).
+    public let signedOutAccount: String?
     public var description: String { message }
 
     public init(message: String, timedOut: Bool = false, worthRetrying: Bool = true,
                 alreadyRunning: [ResumeGuard.Holder] = [], duplicateResume: Bool = false,
-                scanUnreadable: Bool = false, accountRefused: Bool = false) {
+                scanUnreadable: Bool = false, accountRefused: Bool = false,
+                signedOutAccount: String? = nil) {
         self.accountRefused = accountRefused
+        self.signedOutAccount = signedOutAccount
         self.message = message
         self.timedOut = timedOut
         self.worthRetrying = worthRetrying

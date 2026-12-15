@@ -48,6 +48,41 @@ public enum AgentHandoff {
         AgentRoster.validated.first { $0.id == harness }?.name ?? harness
     }
 
+    /// What a handoff takes from its source: the harness that wrote the
+    /// conversation and the folder it worked in. Neither needs a process.
+    public struct Source: Equatable, Sendable {
+        public let harness: String
+        public let directory: String?
+
+        public init(harness: String, directory: String?) {
+            self.harness = harness
+            self.directory = directory
+        }
+    }
+
+    /// The source of a handoff, running or stopped.
+    ///
+    /// Until 15 Dec 2026 the app read the running agents only, so a stopped
+    /// agent was "no longer available to hand off". That day an agent whose
+    /// account was signed out could neither start nor be continued in the
+    /// account that was signed in, though its conversation and its folder
+    /// were both on disk. A running agent answers first, because its record
+    /// is the fresher one. Nil means no conversation of that id is on disk.
+    public static func source(
+        sessionId: String,
+        running: () -> [LiveSession],
+        onDisk: (String) -> SessionDiscovery.Session?
+    ) -> Source? {
+        let live = running().first { $0.sessionId == sessionId }
+        if let live, live.cwd != nil {
+            return Source(harness: live.harness, directory: live.cwd)
+        }
+        if let stored = onDisk(sessionId) {
+            return Source(harness: live?.harness ?? stored.harness, directory: stored.cwd)
+        }
+        return live.map { Source(harness: $0.harness, directory: $0.cwd) }
+    }
+
     /// How a continuation receives the old conversation.
     ///
     /// Until 14 Nov 2026 every handoff carried a path and one sentence asking

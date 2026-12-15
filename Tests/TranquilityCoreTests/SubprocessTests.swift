@@ -196,6 +196,20 @@ final class SubprocessTests: XCTestCase {
             13928)
     }
 
+    /// 15 Dec 2026: a status command prints its answer and exits 1 when the
+    /// answer is "signed out". `run` keeps only stderr of such an exit, so
+    /// the answer was lost and read as a failure to check.
+    func testFinishKeepsTheOutputOfANonzeroExitAndRunStillCallsItAFailure() throws {
+        let exit = try Subprocess.finish("/bin/sh", ["-c", "echo answer; echo why >&2; exit 1"],
+                                         timeout: 5).get()
+        XCTAssertEqual(exit, Subprocess.Exit(status: 1, stdout: "answer", stderr: "why"))
+        guard case .failure(let error) = Subprocess.run(
+            "/bin/sh", ["-c", "echo answer; echo why >&2; exit 1"], timeout: 5)
+        else { return XCTFail("a nonzero exit is still a failure for run") }
+        XCTAssertEqual(error.message, "why")
+        XCTAssertEqual(try Subprocess.run("/bin/sh", ["-c", "echo fine"], timeout: 5).get(), "fine")
+    }
+
     func testMatchPidPrefersTheParentOverItsOwnChildren() {
         // Captured live, 22 Aug: a resumed Codex process spawning its own
         // MCP-server children on the SAME tty. A needle match on the

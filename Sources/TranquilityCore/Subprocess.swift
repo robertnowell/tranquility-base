@@ -46,6 +46,37 @@ public enum Subprocess {
         stdin: Data? = nil,
         timeout: TimeInterval
     ) -> Result<String, ScriptError> {
+        switch finish(executablePath, arguments, environment: environment,
+                      directory: directory, stdin: stdin, timeout: timeout) {
+        case .failure(let error): return .failure(error)
+        case .success(let exit):
+            return exit.status == 0 ? .success(exit.stdout)
+                                    : .failure(ScriptError(message: exit.stderr))
+        }
+    }
+
+    /// What a process that ran to its own end left behind.
+    public struct Exit: Sendable, Equatable {
+        public let status: Int32
+        public let stdout: String
+        public let stderr: String
+    }
+
+    /// `run`, for a caller that reads the answer of a process that exits
+    /// nonzero. `claude auth status` prints its whole answer on stdout and
+    /// exits 1 when the profile is signed out, and `run` keeps only stderr
+    /// of such an exit: on 10 Dec 2026 a signed-out account read as "could
+    /// not verify the saved login" for five days. A failure here is a
+    /// process that never ran or was killed at the deadline, and nothing
+    /// else.
+    public static func finish(
+        _ executablePath: String,
+        _ arguments: [String],
+        environment: [String: String]? = nil,
+        directory: URL? = nil,
+        stdin: Data? = nil,
+        timeout: TimeInterval
+    ) -> Result<Exit, ScriptError> {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: executablePath)
         p.arguments = arguments
@@ -105,9 +136,8 @@ public enum Subprocess {
                     + "\(arguments.first ?? "") killed after \(Int(timeout))s deadline",
                 timedOut: true))
         }
-        return p.terminationStatus == 0
-            ? .success(stdout.text)
-            : .failure(ScriptError(message: stderr.text))
+        return .success(Exit(status: p.terminationStatus, stdout: stdout.text,
+                             stderr: stderr.text))
     }
 
     /// `command -v <name>` through a login shell, bounded. The last-resort

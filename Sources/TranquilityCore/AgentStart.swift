@@ -67,6 +67,20 @@ public enum AgentStart {
         /// The saved account of the session refused the launch, in the
         /// account's own sentence. Nothing in a terminal repairs it.
         case account(reason: String, harness: String)
+        /// The saved account of the session is signed out, and this door
+        /// opens no terminal. `account` is the entry's own label. Not
+        /// `.account`: this one a terminal does repair. Go to Agent starts
+        /// the agent signed out (`SignedOutStart.startsForSignIn`), and the
+        /// person signs in there with `/login`.
+        case signedOut(account: String, harness: String)
+    }
+
+    /// What a door that opens no terminal says of a signed-out account. It
+    /// names the account and the one door that repairs it: the reader of 15
+    /// Dec 2026 met "its account needs a new sign-in", with no account named
+    /// and no way to sign in.
+    public static func signedOutSentence(account label: String) -> String {
+        "\(label) is signed out. Go to Agent opens its terminal, and /login there signs it in."
     }
 
     public enum Outcome: Sendable, Equatable {
@@ -119,6 +133,7 @@ public enum AgentStart {
                 case .exited: return "the process exited without resuming"
                 case .failed(let message, _, _): return message
                 case .account(let reason, _): return reason
+                case .signedOut(let account, _): return "\(account) is signed out"
                 }
             }
         }
@@ -139,7 +154,8 @@ public enum AgentStart {
         /// A harness process in this directory that no registry or launch
         /// record accounts for. Asked only for a start nobody tapped for.
         public var stranger: @Sendable (_ directory: String, _ harness: String) -> ResumeGuard.Holder?
-        public var resume: @Sendable (_ sessionId: String, _ directory: String)
+        public var resume: @Sendable (_ sessionId: String, _ directory: String,
+                                      _ whenSignedOut: SessionLauncher.SignedOutStart)
             -> Result<TmuxPaneAddress, ScriptError>
         public var attach: @Sendable (_ sessionId: String, _ directory: String)
             -> Result<SessionLauncher.CodexResumeOutcome, ScriptError>
@@ -154,7 +170,8 @@ public enum AgentStart {
             },
             ownsLiveProcess: @escaping @Sendable (String) -> Bool,
             stranger: @escaping @Sendable (String, String) -> ResumeGuard.Holder? = { _, _ in nil },
-            resume: @escaping @Sendable (String, String) -> Result<TmuxPaneAddress, ScriptError>,
+            resume: @escaping @Sendable (String, String, SessionLauncher.SignedOutStart)
+                -> Result<TmuxPaneAddress, ScriptError>,
             attach: @escaping @Sendable (String, String)
                 -> Result<SessionLauncher.CodexResumeOutcome, ScriptError>,
             adopt: @escaping @Sendable (String, String) -> TmuxPaneAddress? = { _, _ in nil },
@@ -188,9 +205,10 @@ public enum AgentStart {
             stranger: { directory, harness in
                 UnregisteredProcess.inDirectory(directory, harness: harness)
             },
-            resume: { id, directory in
+            resume: { id, directory, whenSignedOut in
                 SessionLauncher.resume(sessionId: id, directory: directory,
-                                       launch: HarnessLaunch.forExistingSession(id))
+                                       launch: HarnessLaunch.forExistingSession(id),
+                                       whenSignedOut: whenSignedOut)
             },
             attach: { id, directory in
                 SessionLauncher.attemptCodexResume(sessionId: id, directory: directory)
@@ -216,11 +234,16 @@ public enum AgentStart {
     ///   microphone). Such a start also refuses to begin beside a harness
     ///   process in the same directory that nothing accounts for. A person's
     ///   tap is not held to that, because the person can see the terminal.
+    /// - `whenSignedOut`: what to do when the agent's saved account is signed
+    ///   out. Every door refuses, with the account's name, but one: Go to
+    ///   Agent asks again with `.startsForSignIn`, because it opens the
+    ///   terminal where the person signs in.
     /// - `willStart`: called once, just before the launch, and only when a
     ///   launch will happen. The tap announces here; the reply plays a sound.
     public static func ensureRunning(
         sessionId: String,
         unasked: Bool,
+        whenSignedOut: SessionLauncher.SignedOutStart = .refuses,
         witness: Witness = .live,
         willStart: @Sendable () -> Void = {}
     ) -> Outcome {
@@ -252,13 +275,15 @@ public enum AgentStart {
 
         willStart()
         return registers
-            ? resume(sessionId, in: cwd, harness: found.harness, witness: witness)
+            ? resume(sessionId, in: cwd, harness: found.harness,
+                     whenSignedOut: whenSignedOut, witness: witness)
             : attach(sessionId, in: cwd, harness: found.harness, witness: witness)
     }
 
     private static func resume(_ sessionId: String, in cwd: String, harness: String,
+                               whenSignedOut: SessionLauncher.SignedOutStart,
                                witness: Witness) -> Outcome {
-        switch witness.resume(sessionId, cwd) {
+        switch witness.resume(sessionId, cwd, whenSignedOut) {
         case .success(let pane):
             return .started(how: .resumed, pane: pane, pid: witness.awaitPid(sessionId), cwd: cwd)
         case .failure(let error):
@@ -275,7 +300,12 @@ public enum AgentStart {
     /// A failure of the launcher as a refusal. One rule for both ways of
     /// starting, so an account that refuses is never read as a failed launch.
     private static func refusal(_ error: ScriptError, harness: String) -> Refusal {
-        error.accountRefused
+        // Signed out first: it is an account refusal too, and the only one
+        // with a door.
+        if let account = error.signedOutAccount {
+            return .signedOut(account: account, harness: harness)
+        }
+        return error.accountRefused
             ? .account(reason: error.message, harness: harness)
             : .failed(message: error.message, worthRetrying: error.worthRetrying,
                       harness: harness)
@@ -377,6 +407,10 @@ extension AgentStart.Outcome {
                                 ?? "it exited without resuming")
             case .failed(let message, _, _): return .refused(message)
             case .account(let reason, _): return .refused(reason)
+            // The words are kept. A reply typed into a signed-out agent
+            // would be answered with "run /login" and nothing else.
+            case .signedOut(let account, _):
+                return .refused(AgentStart.signedOutSentence(account: account))
             }
         }
     }

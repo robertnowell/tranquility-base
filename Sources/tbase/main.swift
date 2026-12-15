@@ -469,6 +469,10 @@ do {
             // until somebody reconnects it.
             case .account(let reason, _):
                 print("REFUSED — \(reason)")
+            // No terminal of the agent's own is opened from here, so this
+            // door says where the sign-in is.
+            case .signedOut(let account, _):
+                print("REFUSED — \(AgentStart.signedOutSentence(account: account))")
             }
             exit(2)
         }
