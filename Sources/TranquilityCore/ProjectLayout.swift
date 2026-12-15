@@ -1,23 +1,8 @@
 import Foundation
 
-/// How the grid arranges the rows it has already chosen into folders.
-///
-/// The grid decides WHICH agents it draws exactly as before
-/// (`SessionRow.gridRows`); this only decides where each one goes. Ruled
-/// 29 Sep 2026, `docs/rulings/ruling-project-folders.md`:
-///
-/// 1. Folders sit above the loose rows.
-/// 2. Inside a folder the lamp order is the grid's own, unchanged:
-///    `SessionRow.quietRowsLast`, green and amber by recency, then blue.
-/// 3. Folders keep the order the user dragged them into. A lamp lighting
-///    never moves a folder (re-ruled 29 Sep 2026: rise-to-top made a folder
-///    dragged above another snap back as soon as the other lit up).
-/// 4. A collapsed folder is one header wearing its most urgent lamp and a
-///    count of its lit agents. The lamp is solid only when a member's lamp
-///    is: green or amber that has been heard draws hollow on the header as on
-///    the row (1 Oct 2026, "collapsed should show solid green only when
-///    containing solid green lamp").
-/// 5. A folder with nothing on the grid is not drawn, and is not deleted.
+/// Pinned folders first in saved manual order. The remaining folders and
+/// individual agents share activity order (11 Dec 2026). A folder takes its
+/// newest member's time. Lamp urgency affects its collapsed indicator only.
 public enum ProjectLayout {
 
     public enum Line: Equatable, Sendable {
@@ -42,8 +27,13 @@ public enum ProjectLayout {
                              origin: (String) -> String = { $0 }) -> [Line] {
         let groups = arrange(shown, book: book, origin: origin)
         var lines: [Line] = []
-        for group in groups.folders {
-            let lit = group.rows.filter { $0.lamp.isLit }
+        for entry in groups.entries {
+            guard case let .folder(folder, rows) = entry else {
+                lines += entry.rows.map { .row($0, folder: nil) }
+                continue
+            }
+            let group = (folder: folder, rows: rows)
+            let lit = SessionRow.quietRowsLast(group.rows.filter { $0.lamp.isLit })
             if group.folder.collapsed {
                 let lamp = lit.first?.lamp
                 // Hollow when every member wearing this lamp has been heard:
@@ -59,22 +49,45 @@ public enum ProjectLayout {
                 lines += group.rows.map { .row($0, folder: group.folder.id) }
             }
         }
-        lines += groups.loose.map { .row($0, folder: nil) }
         return lines
     }
 
-    public struct Arrangement: Equatable, Sendable {
-        public var folders: [(folder: ProjectBook.Folder, rows: [SessionRow])]
-        public var loose: [SessionRow]
-        public static func == (a: Arrangement, b: Arrangement) -> Bool {
-            a.loose == b.loose && a.folders.map(\.folder) == b.folders.map(\.folder)
-                && a.folders.map(\.rows) == b.folders.map(\.rows)
+    public enum Entry: Equatable, Sendable {
+        case folder(ProjectBook.Folder, [SessionRow])
+        case agent(SessionRow)
+        public var rows: [SessionRow] {
+            switch self {
+            case let .folder(_, rows): return rows
+            case let .agent(row): return [row]
+            }
+        }
+        var latest: Date? { rows.compactMap(\.lastActivity).max() }
+        var pinned: Bool {
+            if case let .folder(folder, _) = self { return folder.pinned }
+            return false
         }
     }
 
-    /// Folders in drawing order with their rows in lamp order, then the loose
-    /// rows. Shared by the panel and by `tbase targets`, so the two never
-    /// disagree about the order.
+    public struct Arrangement: Equatable, Sendable {
+        public var entries: [Entry]
+        public var rows: [SessionRow] { entries.flatMap(\.rows) }
+        public var folders: [(folder: ProjectBook.Folder, rows: [SessionRow])] {
+            entries.compactMap { if case let .folder(folder, rows) = $0 { return (folder, rows) }; return nil }
+        }
+        public var loose: [SessionRow] {
+            entries.compactMap { if case let .agent(row) = $0 { return row }; return nil }
+        }
+    }
+
+    /// Stable ties retain incoming order. Unknown times follow dated rows.
+    public static func recent(_ rows: [SessionRow]) -> [SessionRow] {
+        rows.enumerated().sorted {
+            let a = $0.element.lastActivity ?? .distantPast
+            let b = $1.element.lastActivity ?? .distantPast
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map(\.element)
+    }
+
     public static func arrange(_ shown: [SessionRow], book: ProjectBook,
                                origin: (String) -> String = { $0 }) -> Arrangement {
         var byFolder: [String: [SessionRow]] = [:]
@@ -86,35 +99,22 @@ public enum ProjectLayout {
                 loose.append(row)
             }
         }
-        // Rule 3: the user's order, exactly. Only the rows inside a folder
-        // move with their lamps. There was one exception until 30 Nov 2026: a
-        // folder whose rows had all exited went below every other folder
-        // (5 Oct 2026). A row does not show whether a process exists now
-        // (ruling 6), so there is no such folder, and no exception.
-        let present = book.folders.filter { !(byFolder[$0.id]?.isEmpty ?? true) }
-        return Arrangement(
-            folders: present.map { ($0, SessionRow.quietRowsLast(byFolder[$0.id] ?? [])) },
-            loose: SessionRow.quietRowsLast(loose))
+        let present: [Entry] = book.folders.compactMap { folder in
+            guard let rows = byFolder[folder.id], !rows.isEmpty else { return nil }
+            return .folder(folder, recent(rows))
+        }
+        let pins = present.filter(\.pinned)
+        let moving = (present.filter { !$0.pinned } + loose.map(Entry.agent)).enumerated().sorted {
+            let a = $0.element.latest ?? .distantPast, b = $1.element.latest ?? .distantPast
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map(\.element)
+        return Arrangement(entries: pins + moving)
     }
 
-    /// The rows whose lamp is on, in the order the grid draws them: rows in
-    /// folders first, in the folders' order, and loose rows last. Inside one
-    /// folder the incoming lamp order stands.
-    ///
-    /// This picked which rows won the grid's slots until 30 Nov 2026, with
-    /// folders as pins (ruled 2 Oct 2026). Every row is in the one list now
-    /// (ruling 6), so nothing is picked. The order is what remains of the
-    /// pin: when more lamps are on than the window shows, the loose rows are
-    /// the ones below the fold.
+    /// Lamp-off history remains in its existing flat section below the active list.
     public static func gridRows(_ rows: [SessionRow], book: ProjectBook,
                                 origin: (String) -> String = { $0 }) -> [SessionRow] {
-        let rank = Dictionary(book.folders.enumerated().map { ($1.id, $0) },
-                              uniquingKeysWith: { first, _ in first })
-        return SessionRow.onRows(rows).enumerated().sorted { a, b in
-            let x = book.folder(of: a.element.id, origin: origin).flatMap { rank[$0.id] } ?? Int.max
-            let y = book.folder(of: b.element.id, origin: origin).flatMap { rank[$0.id] } ?? Int.max
-            return x == y ? a.offset < b.offset : x < y
-        }.map(\.element)
+        arrange(SessionRow.onRows(rows), book: book, origin: origin).rows
     }
 
     /// Header count, for the panel's height budget: a header is shorter than

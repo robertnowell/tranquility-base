@@ -2253,6 +2253,7 @@ extension StatusHUD {
         hoverDrill()
         quietRowsDrill()
         projectFoldersDrill()
+        folderActivityDrill()
         agentNamesDrill()
         oneListDrill()
         restartedAgentDrill()

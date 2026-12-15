@@ -11,10 +11,11 @@ final class ProjectFoldersTests: XCTestCase {
                    lastActivity: seconds.map { Date(timeIntervalSince1970: $0) })
     }
 
-    private func book(_ folders: [(String, [String])], collapsed: Set<String> = []) -> ProjectBook {
+    private func book(_ folders: [(String, [String])], collapsed: Set<String> = [], pinned: Bool = true) -> ProjectBook {
         var book = ProjectBook()
         for (name, ids) in folders {
             book.create(name: name, with: ids, id: name.lowercased())
+            book.setPinned(name.lowercased(), pinned)
             if collapsed.contains(name) { book.setCollapsed(name.lowercased(), true) }
         }
         return book
@@ -65,18 +66,18 @@ final class ProjectFoldersTests: XCTestCase {
         XCTAssertEqual(book.follow("clone", source: "a-continued", origin: origin), folder)
     }
 
-    func testFoldersSitAboveLooseRows() {
+    func testPinnedFoldersSitAboveLooseRows() {
         let shown = SessionRow.quietRowsLast([row("loose1", .ready, at: 50), row("m1", .working, at: 10),
                                               row("loose2", .working, at: 40)])
         let lines = ProjectLayout.lines(shown, book: book([("Mirai", ["m1"])]))
         XCTAssertEqual(shape(lines), ["[Mirai]", "  m1", "loose1", "loose2"])
     }
 
-    func testBlueDropsToTheBottomOfItsFolderNotOutOfIt() {
+    func testFolderMembersUseActivityRegardlessOfLamp() {
         let shown = SessionRow.quietRowsLast([row("a", .working, at: 90), row("b", .ready, at: 20),
                                               row("c", .ready, at: 30), row("x", .ready, at: 10)])
         let lines = ProjectLayout.lines(shown, book: book([("Kopi", ["a", "b", "c"])]))
-        XCTAssertEqual(shape(lines), ["[Kopi]", "  c", "  b", "  a", "x"])
+        XCTAssertEqual(shape(lines), ["[Kopi]", "  a", "  c", "  b", "x"])
     }
 
     func testHearingARowStillDoesNotMoveItInsideAFolder() {
@@ -148,7 +149,7 @@ final class ProjectFoldersTests: XCTestCase {
         let drawn = ProjectLayout.gridRows(rows, book: b).map(\.id)
         XCTAssertEqual(drawn.count, 60, "sixty lamps on are sixty rows")
         XCTAssertEqual(Set(drawn), Set(top + low + loose))
-        func lampOrder(_ ids: [String]) -> [String] { rows.map(\.id).filter { ids.contains($0) } }
+        func lampOrder(_ ids: [String]) -> [String] { ProjectLayout.recent(rows).map(\.id).filter { ids.contains($0) } }
         XCTAssertEqual(drawn, lampOrder(top) + lampOrder(low) + lampOrder(loose),
                        "the top folder, then the low one, then the loose rows, each in lamp order")
     }
@@ -191,7 +192,7 @@ final class ProjectFoldersTests: XCTestCase {
                     aged("today", daysAgo: 0.1), aged("yesterday", daysAgo: 1),
                     aged("lastMonth", daysAgo: 30)]
         XCTAssertEqual(ProjectLayout.gridRows(rows, book: b).map(\.id),
-                       ["o1", "o2", "today", "yesterday", "lastMonth"],
+                       ["o2", "o1", "today", "yesterday", "lastMonth"],
                        "every lamp that is on, the folder first, and forty days is no reason to leave")
         // The same agents with their lamps off: newest first, and all five.
         XCTAssertEqual(ProjectLayout.gridRows(rows.map { $0.switchedOffCopy() }, book: b).map(\.id), [])
@@ -363,6 +364,71 @@ final class ProjectFoldersTests: XCTestCase {
         // A fixture must never land in the user's real projects.json (the
         // class of bug in "swift test wrote real hubs").
         XCTAssertNotEqual(ProjectStore(url: URL(fileURLWithPath: "/tmp/x.json")).url, ProjectStore.url)
+    }
+
+    // MARK: - Activity and explicit pins (11 Dec 2026)
+
+    func testFoldersAndLooseAgentsShareRecentActivityOrder() {
+        let b = book([("Old", ["old"]), ("New", ["new", "older"])], pinned: false)
+        let rows = [row("old", .ready, at: 10), row("new", .working, at: 90),
+                    row("older", .ready, at: 2), row("loose", .ready, at: 50)]
+        XCTAssertEqual(shape(ProjectLayout.lines(rows, book: b)),
+                       ["[New]", "  new", "  older", "loose", "[Old]", "  old"])
+        XCTAssertEqual(ProjectLayout.gridRows(rows, book: b).map(\.id),
+                       ["new", "older", "loose", "old"])
+    }
+
+    func testActivityMovesAnUnpinnedFolderButNeverAPin() {
+        var b = book([("A", ["a"]), ("B", ["b"]), ("C", ["c"])], pinned: false)
+        b.setPinned("b", true)
+        b.setPinned("a", true)
+        func order(_ at: Double) -> [String] {
+            ProjectLayout.lines([row("a", .ready, at: 1), row("b", .working, at: 2),
+                                 row("c", .ready, at: at), row("loose", .working, at: 50)], book: b)
+                .compactMap { $0.folder?.name ?? ($0.row?.id == "loose" ? "loose" : nil) }
+        }
+        XCTAssertEqual(order(10), ["B", "A", "loose", "C"])
+        XCTAssertEqual(order(100), ["B", "A", "C", "loose"])
+        b.move("a", to: "b", after: false)
+        XCTAssertEqual(order(200), ["A", "B", "C", "loose"])
+        b.move("c", to: "a", after: false)
+        XCTAssertEqual(order(200), ["A", "B", "C", "loose"], "an unpinned folder cannot acquire a manual position")
+    }
+
+    func testUnpinningReturnsToActivityOrderAndRepinningAppends() {
+        var b = book([("A", ["a"]), ("B", ["b"])])
+        b.setPinned("a", false)
+        XCTAssertEqual(ProjectLayout.gridRows([row("a", .ready, at: 100), row("b", .ready, at: 1)], book: b).map(\.id), ["b", "a"])
+        b.setPinned("a", true)
+        XCTAssertEqual(b.folders.filter(\.pinned).map(\.id), ["b", "a"])
+        b.setPinned("b", true)
+        XCTAssertEqual(b.folders.filter(\.pinned).map(\.id), ["b", "a"], "pinning twice never reorders")
+    }
+
+    func testOldStoreMigratesWithoutLosingMembershipAndPinsRoundTrip() throws {
+        let json = #"{"folders":[{"id":"a","name":"A","collapsed":true}],"members":{"one":"a"},"names":["A"]}"#
+        var b = try JSONDecoder().decode(ProjectBook.self, from: Data(json.utf8))
+        XCTAssertEqual(b.folder(of: "one")?.pinned, false)
+        XCTAssertEqual(b.folder(id: "a")?.collapsed, true)
+        b.setPinned("a", true)
+        XCTAssertEqual(try JSONDecoder().decode(ProjectBook.self, from: JSONEncoder().encode(b)), b)
+    }
+
+    func testRegroupingTwoAgentsRemovesTheirEmptySourcesAndCreatesNoPins() {
+        var b = book([("A", ["a"]), ("B", ["b", "c"])])
+        b.create(name: "Pair", with: ["a", "b"], id: "pair")
+        XCTAssertNil(b.folder(id: "a"))
+        XCTAssertEqual(b.memberCount(of: "b"), 1)
+        XCTAssertEqual(b.memberCount(of: "pair"), 2)
+        XCTAssertEqual(b.folder(id: "pair")?.pinned, false)
+    }
+
+    func testLeavingARecentFolderUsesTheAgentsOwnTime() {
+        var b = book([("F", ["new", "old"])], pinned: false)
+        b.leave("old")
+        XCTAssertEqual(ProjectLayout.gridRows([row("new", .working, at: 100), row("old", .ready, at: 1),
+                                              row("middle", .ready, at: 50)], book: b).map(\.id),
+                       ["new", "middle", "old"])
     }
 
     // MARK: - Namer

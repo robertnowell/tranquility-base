@@ -1,4 +1,38 @@
-# Project folders: on top, lamps inside
+# Project folders: activity order and explicit pins
+
+## Current ruling: 11 December 2026
+
+Robert reported that moving agents between folders required dragging below
+roughly 150 agents and folders. A loose agent then disappeared below every
+folder. He rejected a menu for moving between folders already on screen.
+He approved this replacement after reviewing the activity-order proposal:
+
+> "individual agents shoudl order by recent activity, imo so should folders,
+> excpet pins"
+
+> "pins are fixed order for folders only regardless of activity ... only way
+> pins reorder is if i reorder them manually"
+
+- Only folders can be pinned. Pins stay at the top in saved manual order.
+  Pinning appends to that section. Dragging a pinned folder changes its order.
+- Unpinned folders and loose active agents share recent activity order.
+  A folder uses its newest displayed member. Members also sort by activity.
+  Lamp urgency still selects the collapsed header's indicator.
+- The existing lamp-off history remains flat below the active list. Switching
+  a lamp off still removes that agent from its active folder display.
+- A visible gap between groups accepts an agent dragged out of a folder.
+  The agent follows activity order. The list reveals its resulting position.
+- A folder header or any of its members accepts another agent into that folder.
+  A short hold on a loose agent makes a folder containing exactly those two.
+- During a drag, refreshes wait and the list scrolls at its edges. A text
+  preview names the operation before release. Drops outside the list cancel.
+- Clicking an agent still opens it. Folder changes retain the existing Undo.
+
+This supersedes rules 1–3 below and the old requirement to reach the loose
+section for an extraction. Explicit pins resolve the September conflict:
+activity never undoes a manual pin reorder. Session: 01a265f6.
+
+## Historical ruling
 
 **Ruled 29 September 2026**, by voice and by switch: Robert set the three
 switches on the mockup page (`agent-project-folders`, session 441562dc) and
