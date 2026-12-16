@@ -132,6 +132,8 @@ final class SavedAccountsTests: XCTestCase {
         }
         let refused = try XCTUnwrap(refusal(.refuses, .signedOut("Account 2")))
         XCTAssertEqual(refused.signedOutAccount, "Account 2")
+        XCTAssertEqual(refused.signedOutEmail, "a@example.test",
+                       "the person who signs it in again is told which address")
         XCTAssertTrue(refused.accountRefused)
         XCTAssertFalse(refused.worthRetrying)
         XCTAssertEqual(refused.message, "Account 2 is signed out.")
@@ -143,7 +145,14 @@ final class SavedAccountsTests: XCTestCase {
         // Signed in as somebody else is not repaired by a terminal.
         let other = try XCTUnwrap(refusal(.startsForSignIn, .invalid("This profile is signed into a different account.")))
         XCTAssertNil(other.signedOutAccount)
+        XCTAssertNil(other.signedOutEmail)
         XCTAssertTrue(other.accountRefused)
+
+        // The sign-in a terminal runs fills in that address. A new entry
+        // has none yet.
+        XCTAssertEqual(account.signInCommand, "claude auth login --claudeai --email 'a@example.test'")
+        XCTAssertEqual(SavedAccount(label: "New", configDirectory: root.path).signInCommand,
+                       "claude auth login --claudeai")
         XCTAssertEqual(installs, 1)
     }
 

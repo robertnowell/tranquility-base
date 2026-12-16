@@ -222,7 +222,8 @@ public enum SessionLauncher {
         // somebody signs it in or reconnects it.
         func refused(_ error: Error, signedOut: String? = nil) -> ScriptError {
             ScriptError(message: error.localizedDescription, worthRetrying: false,
-                        accountRefused: true, signedOutAccount: signedOut)
+                        accountRefused: true, signedOutAccount: signedOut,
+                        signedOutEmail: signedOut == nil ? nil : account.email)
         }
         do {
             let identity = try identity(account, URL(fileURLWithPath: directory))

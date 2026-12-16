@@ -2126,6 +2126,12 @@ extension AppDelegate {
                     Permissions.log("goTo: focused \(landedOn)")
                     report(location.pane == nil ? "focused_after_transfer" : "focused", nil)
                     self.hud.finishGoToSession(nil, about: sessionId)
+                    // A running agent that is signed out gets its sign-in
+                    // started, now that its terminal is in front.
+                    let name = GridAssembler.tabDisplayName(live: live, callsign: nil)
+                    Task.detached { [weak self] in
+                        await self?.signInIfSignedOut(sessionId, name: name)
+                    }
                 case .tabGone:
                     Permissions.log("goTo: tab not found for \(tty)")
                     report("tab_gone", nil)
@@ -2430,11 +2436,13 @@ extension AppDelegate {
                         ?? "\(name) didn't start, and it left nothing on screen "
                             + "to explain why.")
                 }
-            case .signedOut(let account, let harness):
+            case .signedOut(let account, let email, let harness):
                 // Go to Agent is the door that signs in, so it does not stop
-                // here: it starts the agent signed out and opens its terminal.
+                // here: it starts the agent signed out, opens its terminal
+                // and starts the sign-in there.
                 if thenGoTo {
-                    await self.startForSignIn(sessionId, name: name, account: account)
+                    await self.startForSignIn(sessionId, name: name, account: account,
+                                              email: email)
                     return
                 }
                 // Every other door opens no terminal. It says which account,
@@ -2446,7 +2454,7 @@ extension AppDelegate {
                     self.showNotStarted(
                         sessionId: sessionId, name: name, chip: Self.signedOutChip,
                         card: "\(name) didn't start. "
-                            + AgentStart.signedOutSentence(account: account),
+                            + AgentStart.signedOutSentence(account: account, email: email),
                         hasMessage: hasMessage)
                 }
             case .account(let reason, let harness):
@@ -2505,10 +2513,15 @@ extension AppDelegate {
     ///
     /// The agent starts signed out, which the harness allows: it draws the
     /// conversation and writes "Not logged in · run /login" under its
-    /// prompt. The terminal opens on it, and the card says the one thing to
-    /// type. `start` and `open` are the drill's seams (`signedOutDoorDrill`).
+    /// prompt. The terminal opens on it. Then the app runs `/login` there
+    /// itself and picks the subscription sign-in, so the browser opens with
+    /// no key from the person (16 Dec 2026: "in terminal it doesn't show
+    /// anything until you send a message ... can we take user to login flow
+    /// immediately?"). The card names the address the account was signed in
+    /// as. `start`, `open` and `signIn` are the drill's seams
+    /// (`signedOutDoorDrill`).
     func startForSignIn(
-        _ sessionId: String, name: String, account: String,
+        _ sessionId: String, name: String, account: String, email: String? = nil,
         start: @escaping @Sendable (String) -> AgentStart.Outcome = { id in
             AgentStart.ensureRunning(sessionId: id, unasked: false,
                                      whenSignedOut: .startsForSignIn)
@@ -2516,6 +2529,9 @@ extension AppDelegate {
         open: @escaping @Sendable (TmuxPaneAddress) -> Bool = { pane in
             SessionLauncher.showPane(
                 pane: pane, why: "Go to Agent on a signed-out account; the sign-in is in its terminal")
+        },
+        signIn: @escaping @Sendable (TmuxPaneAddress) -> SignInStart.Outcome = { pane in
+            SignInStart.begin(pane: pane)
         }
     ) async {
         let short = sessionId.prefix(8)
@@ -2541,17 +2557,60 @@ extension AppDelegate {
             return
         }
         let opened = await Task.detached { open(pane) }.value
+        // The sign-in, with or without a window: the browser is where the
+        // person signs in, and it opens from the pane either way. Off the
+        // main actor: it reads the pane until the agent has drawn itself.
+        let signedIn = await Task.detached { signIn(pane) }.value
         Permissions.log("revive: \(short) started signed out for \(account)"
             + (pid.map { ", live as pid \($0)" } ?? ", not registered yet")
-            + (opened ? "; its terminal is open for the sign-in" : "; no window could be opened"))
+            + (opened ? "; its terminal is open" : "; no window could be opened")
+            + "; sign-in: \(signedIn)")
         await MainActor.run {
             if let pid { self.hud.attachLivePid(pid, sessionId: sessionId) }
             self.hud.showResult(
-                "\(account) is signed out. "
-                + (opened ? "I opened \(name)'s terminal. Type /login there to sign in."
-                          : "\(name) is up in tmux pane \(pane.paneId), but I couldn't open "
-                            + "its terminal. Type /login there to sign in."),
+                SignInStart.card(
+                    account: account, email: email,
+                    terminal: opened
+                        ? "I opened \(name)'s terminal"
+                        : "I couldn't open \(name)'s terminal, which is tmux pane \(pane.paneId)",
+                    outcome: signedIn),
                 about: (sessionId: sessionId, pid: pid, label: name))
+        }
+    }
+
+    /// Go to Agent on a running agent that is signed out: the sign-in starts
+    /// in the terminal that was just raised. An agent started for a sign-in
+    /// that nobody finished is this case, and so is one whose window the
+    /// person closed on the way to the browser.
+    ///
+    /// The pane's own footer is the witness (`SignInStart.read`), read once.
+    /// An agent whose screen does not say it is signed out is not touched,
+    /// and neither is one with words in its prompt. A card is shown only
+    /// when the pane is in a sign-in afterwards.
+    nonisolated func signInIfSignedOut(
+        _ sessionId: String, name: String,
+        pane: @escaping @Sendable (String) -> TmuxPaneAddress? = {
+            TmuxOwnership.pane(forSessionId: $0, pid: nil)
+        },
+        account: @escaping @Sendable (String) -> SavedAccount? = {
+            HarnessLaunch.forExistingSession($0).account
+        },
+        signIn: @escaping @Sendable (TmuxPaneAddress) -> SignInStart.Outcome = { pane in
+            SignInStart.begin(pane: pane, settle: 0)
+        }
+    ) async {
+        // A saved account only. The first account has no entry to name, and
+        // its agents are every other agent on this Mac.
+        guard let account = account(sessionId), let pane = pane(sessionId) else { return }
+        let outcome = signIn(pane)
+        guard outcome.isSigningIn else { return }
+        Permissions.log("goTo: \(sessionId.prefix(8)) is running signed out for "
+            + "\(account.label); sign-in: \(outcome)")
+        await MainActor.run {
+            self.hud.showResult(
+                SignInStart.card(account: account.label, email: account.email,
+                                 terminal: "I opened \(name)'s terminal", outcome: outcome),
+                about: (sessionId: sessionId, pid: nil, label: name))
         }
     }
 
@@ -2826,11 +2885,13 @@ extension AppDelegate {
                     // launch failure: nothing is broken.
                     Permissions.log("newSession: \(label) is signed out; opening its sign-in")
                     await MainActor.run { [weak self] in
-                        self?.openShell(account.scopedCommand("claude auth login --claudeai"), in: dir)
+                        self?.openShell(account.scopedCommand(account.signInCommand), in: dir)
                         self?.hud.markLaunchFailed()
                         self?.hud.showResult(
                             "\(label) is signed out, so nothing started. I opened its sign-in "
-                            + "in a terminal. Start the agent again after you sign in.")
+                            + "in a terminal. "
+                            + (account.email.map { "Sign in as \($0). " } ?? "")
+                            + "Start the agent again after you sign in.")
                     }
                     return
                 }

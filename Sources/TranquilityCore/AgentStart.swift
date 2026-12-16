@@ -70,17 +70,20 @@ public enum AgentStart {
         /// The saved account of the session is signed out, and this door
         /// opens no terminal. `account` is the entry's own label. Not
         /// `.account`: this one a terminal does repair. Go to Agent starts
-        /// the agent signed out (`SignedOutStart.startsForSignIn`), and the
-        /// person signs in there with `/login`.
-        case signedOut(account: String, harness: String)
+        /// the agent signed out (`SignedOutStart.startsForSignIn`) and
+        /// starts the sign-in in its terminal (`SignInStart`). `email` is
+        /// the address the entry was last signed in as, when it has one.
+        case signedOut(account: String, email: String?, harness: String)
     }
 
     /// What a door that opens no terminal says of a signed-out account. It
     /// names the account and the one door that repairs it: the reader of 15
     /// Dec 2026 met "its account needs a new sign-in", with no account named
     /// and no way to sign in.
-    public static func signedOutSentence(account label: String) -> String {
-        "\(label) is signed out. Go to Agent opens its terminal, and /login there signs it in."
+    public static func signedOutSentence(account label: String, email: String?) -> String {
+        "\(label) is signed out. "
+            + (email.map { "It was signed in as \($0). " } ?? "")
+            + "Go to Agent opens its terminal and starts the sign-in."
     }
 
     public enum Outcome: Sendable, Equatable {
@@ -133,7 +136,7 @@ public enum AgentStart {
                 case .exited: return "the process exited without resuming"
                 case .failed(let message, _, _): return message
                 case .account(let reason, _): return reason
-                case .signedOut(let account, _): return "\(account) is signed out"
+                case .signedOut(let account, _, _): return "\(account) is signed out"
                 }
             }
         }
@@ -303,7 +306,7 @@ public enum AgentStart {
         // Signed out first: it is an account refusal too, and the only one
         // with a door.
         if let account = error.signedOutAccount {
-            return .signedOut(account: account, harness: harness)
+            return .signedOut(account: account, email: error.signedOutEmail, harness: harness)
         }
         return error.accountRefused
             ? .account(reason: error.message, harness: harness)
@@ -409,8 +412,8 @@ extension AgentStart.Outcome {
             case .account(let reason, _): return .refused(reason)
             // The words are kept. A reply typed into a signed-out agent
             // would be answered with "run /login" and nothing else.
-            case .signedOut(let account, _):
-                return .refused(AgentStart.signedOutSentence(account: account))
+            case .signedOut(let account, let email, _):
+                return .refused(AgentStart.signedOutSentence(account: account, email: email))
             }
         }
     }

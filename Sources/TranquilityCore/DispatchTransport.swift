@@ -397,14 +397,19 @@ public struct ScriptError: Error, Sendable, CustomStringConvertible {
     /// door the others do not: the agent starts signed out when a person
     /// asked for its terminal, and signs in there (15 Dec 2026).
     public let signedOutAccount: String?
+    /// The address that account was last signed in as, from its saved
+    /// entry. The person who signs it in again needs to know which one
+    /// (16 Dec 2026: "can we communicate which email").
+    public let signedOutEmail: String?
     public var description: String { message }
 
     public init(message: String, timedOut: Bool = false, worthRetrying: Bool = true,
                 alreadyRunning: [ResumeGuard.Holder] = [], duplicateResume: Bool = false,
                 scanUnreadable: Bool = false, accountRefused: Bool = false,
-                signedOutAccount: String? = nil) {
+                signedOutAccount: String? = nil, signedOutEmail: String? = nil) {
         self.accountRefused = accountRefused
         self.signedOutAccount = signedOutAccount
+        self.signedOutEmail = signedOutEmail
         self.message = message
         self.timedOut = timedOut
         self.worthRetrying = worthRetrying
