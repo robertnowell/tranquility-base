@@ -185,6 +185,67 @@ public enum SessionLauncher {
                    acceptTrustPrompt: acceptTrustPrompt)
     }
 
+    /// What a start does when the saved account of the agent is signed out.
+    ///
+    /// Measured 15 Dec 2026 on Claude Code 2.1.347, with a profile whose
+    /// status was `"loggedIn": false`: `--resume` drew the whole
+    /// conversation, registered the process, and put "Not logged in · run
+    /// /login" under the prompt. So a signed-out agent can start, and the
+    /// place to sign in is its own terminal. Until that day every start
+    /// refused it, Go to Agent included, and the person had no door at all.
+    public enum SignedOutStart: Sendable, Equatable {
+        /// Start nothing and say the account is signed out. For a start
+        /// that opens no terminal: words sent to a signed-out agent are
+        /// answered with "run /login" and nothing else.
+        case refuses
+        /// Start it signed out. Only for a person who asked for the
+        /// terminal, which is where they sign in.
+        case startsForSignIn
+    }
+
+    /// The saved account's word on a launch, before any pane exists. Nil
+    /// lets the launch go on.
+    ///
+    /// Signed out is the one answer a terminal repairs, so it alone can be
+    /// let through (`SignedOutStart`). A profile signed in as somebody else
+    /// still refuses every door: that launch would run the agent under an
+    /// identity the entry does not name.
+    static func accountRefusal(
+        _ account: SavedAccount, directory: String, whenSignedOut: SignedOutStart,
+        identity: (SavedAccount, URL) throws -> SavedAccountIdentity = {
+            try SavedAccountIdentity.read(account: $0, directory: $1)
+        },
+        store: SavedAccountStore = .shared,
+        install: (SavedAccount) throws -> Void = { try $0.installIntegration() }
+    ) -> ScriptError? {
+        // Not worth a second tap: the account answers the same way until
+        // somebody signs it in or reconnects it.
+        func refused(_ error: Error, signedOut: String? = nil) -> ScriptError {
+            ScriptError(message: error.localizedDescription, worthRetrying: false,
+                        accountRefused: true, signedOutAccount: signedOut)
+        }
+        do {
+            let identity = try identity(account, URL(fileURLWithPath: directory))
+            if account.email == nil {
+                var identified = account
+                identified.email = identity.email; identified.organization = identity.organization
+                try store.save(identified)
+            }
+        } catch AccountConfigurationError.signedOut(let label) {
+            guard whenSignedOut == .startsForSignIn else {
+                return refused(AccountConfigurationError.signedOut(label), signedOut: label)
+            }
+            Self.trace?("newSession: \(label) is signed out; starting anyway, "
+                + "because a person asked for the terminal and signs in there")
+        } catch {
+            return refused(error)
+        }
+        // The hooks, for a signed-out start too: the app must hear this
+        // agent the moment it is signed in.
+        do { try install(account) } catch { return refused(error) }
+        return nil
+    }
+
     /// The tmux launch path: a detached session on the app's own server, no
     /// window anywhere until someone asks for one (`tmux attach`). Validated
     /// live before it was written: registration as kind interactive, trust
@@ -213,25 +274,14 @@ public enum SessionLauncher {
         // here, the ledger is written at creation, which is the whole point
         // of a ledger.
         sessionId: String? = nil,
-        ledger: any SessionOwnershipStore = FileSessionOwnershipStore.shared
+        ledger: any SessionOwnershipStore = FileSessionOwnershipStore.shared,
+        whenSignedOut: SignedOutStart = .refuses
     ) -> Result<TmuxPaneAddress, ScriptError> {
         if let error = launch.resolutionError { return .failure(ScriptError(message: error)) }
-        if let account = launch.account {
-            do {
-                let identity = try SavedAccountIdentity.read(account: account, directory: URL(fileURLWithPath: directory))
-                if account.email == nil {
-                    var identified = account
-                    identified.email = identity.email; identified.organization = identity.organization
-                    try SavedAccountStore.shared.save(identified)
-                }
-                try account.installIntegration()
-            }
-            // Not worth a second tap: the account answers the same way until
-            // somebody reconnects it.
-            catch {
-                return .failure(ScriptError(message: error.localizedDescription,
-                                            worthRetrying: false, accountRefused: true))
-            }
+        if let account = launch.account,
+           let refusal = accountRefusal(account, directory: directory,
+                                        whenSignedOut: whenSignedOut) {
+            return .failure(refusal)
         }
         var command = launch.command
         if let account = launch.account {
@@ -448,7 +498,8 @@ public enum SessionLauncher {
         directory: String,
         launch: HarnessLaunch,
         acceptTrustPrompt: Bool = true,
-        exemptFromGuard: Set<Int> = []
+        exemptFromGuard: Set<Int> = [],
+        whenSignedOut: SignedOutStart = .refuses
     ) -> Result<TmuxPaneAddress, ScriptError> {
         let adapter = launch.adapter
         let command = launch.command
@@ -502,7 +553,8 @@ public enum SessionLauncher {
                           launch: HarnessLaunch(adapter: adapter, command: fullCommand, account: launch.account, resolutionError: launch.resolutionError),
                           acceptTrustPrompt: acceptTrustPrompt,
                           resuming: true,
-                          sessionId: sessionId)
+                          sessionId: sessionId,
+                          whenSignedOut: whenSignedOut)
     }
 
     /// Single-quote wrapping, the shell's own escape for "trust nothing
@@ -1423,7 +1475,8 @@ public enum SessionLauncher {
         sessionId: String,
         directory: String,
         launch: HarnessLaunch,
-        acceptTrustPrompt: Bool = true
+        acceptTrustPrompt: Bool = true,
+        whenSignedOut: SignedOutStart = .refuses
     ) -> Result<TmuxPaneAddress, ScriptError> {
         // The tty travels back out, where it used to be dropped here.
         //
@@ -1433,7 +1486,7 @@ public enum SessionLauncher {
         // thing that could have explained it was discarded one frame up. Same
         // shape `launchTmux` and `resumeTmux` already return.
         switch resumeTmux(sessionId: sessionId, directory: directory, launch: launch,
-                          acceptTrustPrompt: acceptTrustPrompt) {
+                          acceptTrustPrompt: acceptTrustPrompt, whenSignedOut: whenSignedOut) {
         case .success(let pane):
             return .success(pane)
         case .failure(let error):

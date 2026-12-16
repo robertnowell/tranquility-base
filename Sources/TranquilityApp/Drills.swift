@@ -2756,6 +2756,73 @@ extension AppDelegate {
         checks.append(("anExitedLaunchIsACard", isCard))
         hud.showIdle(rows: [])
 
+        // A signed-out account (15 Dec 2026). A door that opens no terminal
+        // names the account and the door that signs in. Go to Agent starts
+        // the agent signed out and opens its terminal. The start and the
+        // window are the drill's own here: nothing is launched or opened.
+        let signedOut = AgentStart.Outcome.refused(
+            .signedOut(account: "Drill account", harness: ClaudeCodeAdapter().id), cwd: "/tmp")
+        hud.receiptChip?.stringValue = ""
+        await say(signedOut, for: id, name: name, thenGoTo: false)
+        var body = hud.face.body
+        checks.append(("aSignedOutAccountIsNamedOnACardAboutTheAgent",
+                       body.contains("Drill account is signed out")
+                           && hud.currentTarget?.sessionId == id))
+        checks.append(("itNamesTheDoorThatSignsIn",
+                       body.contains("Go to Agent") && body.contains("/login")))
+        hud.showIdle(rows: [])
+
+        // With a recorded message the card is the message and the reason is
+        // the chip, which must fit its lane: the chip before this one was
+        // cut off at "SIGN-".
+        showNotStarted(sessionId: id, name: name, chip: Self.signedOutChip, card: nil,
+                       hasMessage: true,
+                       showMessage: { [hud] shown in
+                           _ = hud.showAnnouncement(
+                               spoken: SpokenTextSanitizer().sanitize("The agent's last message."),
+                               sessionId: shown, pid: nil, project: name, cwd: nil)
+                       })
+        hud.panel?.contentView?.layoutSubtreeIfNeeded()
+        if let chip = hud.receiptChip {
+            let needed = ceil(chip.attributedStringValue.size().width)
+            Permissions.log("startAnswers: signed-out chip needs \(needed) of \(chip.bounds.width) points")
+            checks.append(("theSignedOutChipSaysSo",
+                           chip.stringValue.localizedCaseInsensitiveContains("signed out")))
+            checks.append(("theSignedOutChipFitsItsLane", needed <= chip.bounds.width - 6))
+        } else {
+            checks.append(("theSignedOutChipSaysSo", false))
+        }
+        hud.clearReceipt()
+        hud.showIdle(rows: [])
+
+        let pane = TmuxPaneAddress(socketName: "selftest-no-server", paneId: "%0",
+                                   sessionName: "selftest-signed-out", paneTty: "/dev/null")
+        let asked = Counter(), opened = Counter()
+        await startForSignIn(
+            id, name: name, account: "Drill account",
+            start: { _ in
+                asked.increment()
+                return .started(how: .resumed, pane: pane, pid: 4242, cwd: "/tmp")
+            },
+            open: { _ in opened.increment(); return true })
+        body = hud.face.body
+        checks.append(("goToAgentStartsASignedOutAgent", asked.value == 1))
+        checks.append(("andOpensItsTerminal", opened.value == 1))
+        checks.append(("theCardSaysWhatToType",
+                       body.contains("Drill account is signed out") && body.contains("/login")
+                           && hud.currentTarget?.sessionId == id))
+        hud.showIdle(rows: [])
+
+        // A start that still refuses says so once. It does not ask again.
+        let again = Counter()
+        await startForSignIn(
+            id, name: name, account: "Drill account",
+            start: { _ in again.increment(); return signedOut },
+            open: { _ in opened.increment(); return true })
+        checks.append(("aSecondRefusalIsNotALoop", again.value == 1 && opened.value == 1
+                       && hud.face.body.contains("Drill account is signed out")))
+        hud.showIdle(rows: [])
+
         SelfTest.report("startAnswers", checks)
     }
 

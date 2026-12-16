@@ -38,9 +38,19 @@ public struct SavedAccount: Codable, Equatable, Sendable, Identifiable {
     ]
 }
 
-public enum AccountConfigurationError: Error, LocalizedError {
+public enum AccountConfigurationError: Error, LocalizedError, Equatable {
     case invalid(String)
-    public var errorDescription: String? { switch self { case .invalid(let reason): return reason } }
+    /// The profile holds no sign-in. The label is the saved account's own
+    /// name. Its own case because the remedy is the harness's own: an agent
+    /// of a signed-out account starts, says so in its terminal, and `/login`
+    /// there signs it in. Every other refusal needs the entry repaired.
+    case signedOut(String)
+    public var errorDescription: String? {
+        switch self {
+        case .invalid(let reason): return reason
+        case .signedOut(let label): return "\(label) is signed out."
+        }
+    }
 }
 
 /// Atomic, locked local registry; never contains access or refresh tokens.
@@ -182,7 +192,21 @@ public final class SessionAccountStore: @unchecked Sendable {
 public struct SavedAccountIdentity: Sendable, Equatable {
     public var email: String
     public var organization: String?
+    /// Signed out is the profile's own plain answer, and it counts only when
+    /// it is about this profile.
+    static func saysSignedOut(_ data: Data, account: SavedAccount) -> Bool {
+        guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              value["loggedIn"] as? Bool == false,
+              let directory = value["configDirectory"] as? String else { return false }
+        return URL(fileURLWithPath: directory).standardizedFileURL.path == account.root.path
+    }
+
     public static func decode(_ data: Data, account: SavedAccount) throws -> SavedAccountIdentity {
+        // Read before the identity checks, which a signed-out profile can
+        // never pass.
+        if saysSignedOut(data, account: account) {
+            throw AccountConfigurationError.signedOut(account.label)
+        }
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               value["loggedIn"] as? Bool == true,
               value["authMethod"] as? String == "claude.ai",
@@ -208,9 +232,16 @@ public struct SavedAccountIdentity: Sendable, Equatable {
         for key in SavedAccount.authenticationOverrides { environment.removeValue(forKey: key) }
         environment["CLAUDE_CONFIG_DIR"] = account.root.path
         environment["PATH"] = ClaudeCodeAdapter().pathCandidates.joined(separator: ":")
-        switch Subprocess.run(binary, ["auth", "status"], environment: environment, directory: directory, stdin: Data(), timeout: 10) {
-        case .failure: throw AccountConfigurationError.invalid("Could not verify the saved login. Reconnect this account before launching.")
-        case .success(let output): return try decode(Data(output.utf8), account: account)
+        let unverified = AccountConfigurationError.invalid("Could not verify the saved login. Reconnect this account before launching.")
+        // `finish`, not `run`: a signed-out profile prints its status and
+        // exits 1, and that answer is the one this must read.
+        switch Subprocess.finish(binary, ["auth", "status"], environment: environment, directory: directory, stdin: Data(), timeout: 10) {
+        case .failure: throw unverified
+        case .success(let exit):
+            if exit.status == 0 { return try decode(Data(exit.stdout.utf8), account: account) }
+            // A nonzero exit is an answer only when it says signed out.
+            throw saysSignedOut(Data(exit.stdout.utf8), account: account)
+                ? AccountConfigurationError.signedOut(account.label) : unverified
         }
     }
 }

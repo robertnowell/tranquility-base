@@ -95,6 +95,58 @@ final class SavedAccountsTests: XCTestCase {
         XCTAssertThrowsError(try decode())
     }
 
+    /// 15 Dec 2026: a signed-out profile is not an unverified one. Its own
+    /// status says so, and the answer names the saved account.
+    func testASignedOutProfileIsItsOwnAnswerAndOnlyAboutItsOwnDirectory() throws {
+        var account = SavedAccount(label: "Account 2", configDirectory: root.path)
+        account.email = "a@example.test"
+        var status: [String: Any] = ["loggedIn": false, "authMethod": "none", "configDirectory": root.path]
+        func decode() throws -> SavedAccountIdentity {
+            try SavedAccountIdentity.decode(JSONSerialization.data(withJSONObject: status), account: account)
+        }
+        XCTAssertThrowsError(try decode()) {
+            XCTAssertEqual($0 as? AccountConfigurationError, .signedOut("Account 2"))
+            XCTAssertEqual($0.localizedDescription, "Account 2 is signed out.")
+        }
+        // A status about another profile says nothing about this one.
+        status["configDirectory"] = root.appendingPathComponent("other").path
+        XCTAssertThrowsError(try decode()) {
+            guard case .invalid? = $0 as? AccountConfigurationError else {
+                return XCTFail("another profile's status is not this account signed out")
+            }
+        }
+        XCTAssertFalse(SavedAccountIdentity.saysSignedOut(Data("not json".utf8), account: account))
+    }
+
+    /// The launcher's rule for a saved account: signed out starts only for
+    /// the door that asked, and every other refusal refuses every door.
+    func testASignedOutAccountStartsOnlyForTheDoorThatSignsIn() throws {
+        var account = SavedAccount(label: "Account 2", configDirectory: root.path)
+        account.email = "a@example.test"
+        let store = SavedAccountStore(fileURL: root.appendingPathComponent("accounts.json"))
+        var installs = 0
+        func refusal(_ start: SessionLauncher.SignedOutStart, _ error: AccountConfigurationError) -> ScriptError? {
+            SessionLauncher.accountRefusal(
+                account, directory: root.path, whenSignedOut: start,
+                identity: { _, _ in throw error }, store: store, install: { _ in installs += 1 })
+        }
+        let refused = try XCTUnwrap(refusal(.refuses, .signedOut("Account 2")))
+        XCTAssertEqual(refused.signedOutAccount, "Account 2")
+        XCTAssertTrue(refused.accountRefused)
+        XCTAssertFalse(refused.worthRetrying)
+        XCTAssertEqual(refused.message, "Account 2 is signed out.")
+        XCTAssertEqual(installs, 0, "a refused launch installs nothing")
+
+        XCTAssertNil(refusal(.startsForSignIn, .signedOut("Account 2")))
+        XCTAssertEqual(installs, 1, "a signed-out start still gets the hooks")
+
+        // Signed in as somebody else is not repaired by a terminal.
+        let other = try XCTUnwrap(refusal(.startsForSignIn, .invalid("This profile is signed into a different account.")))
+        XCTAssertNil(other.signedOutAccount)
+        XCTAssertTrue(other.accountRefused)
+        XCTAssertEqual(installs, 1)
+    }
+
     func testSessionBindingSurvivesRestartAndRefusesReassignment() throws {
         let file = root.appendingPathComponent("sessions.json")
         let store = SessionAccountStore(fileURL: file)

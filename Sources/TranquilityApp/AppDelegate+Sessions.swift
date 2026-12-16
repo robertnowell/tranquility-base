@@ -1406,16 +1406,24 @@ extension AppDelegate {
                 sourceHarness = provider.provider
                 directory = provider.directory
             } else {
-                let live = (ClaudeAgentsCLI().sessions() ?? [])
-                    + FileSessionOwnershipStore.shared.liveNonRegistrySessions()
-                guard let source = live.first(where: { $0.sessionId == sourceSessionId }) else {
+                // Running or stopped (15 Dec 2026). A handoff reads a
+                // conversation and a folder, and both outlive the process.
+                guard let source = AgentHandoff.source(
+                    sessionId: sourceSessionId,
+                    running: {
+                        (ClaudeAgentsCLI().sessions() ?? [])
+                            + FileSessionOwnershipStore.shared.liveNonRegistrySessions()
+                    },
+                    onDisk: AgentStart.Witness.live.discover)
+                else {
                     await MainActor.run {
-                        self?.hud.showResult("That agent is no longer available to hand off.")
+                        self?.hud.showResult("That agent's conversation is no longer on this Mac, "
+                            + "so there is nothing to hand off.")
                     }
                     return
                 }
                 sourceHarness = source.harness
-                directory = source.cwd
+                directory = source.directory
             }
             var isDirectory: ObjCBool = false
             guard let directory,
@@ -2422,6 +2430,25 @@ extension AppDelegate {
                         ?? "\(name) didn't start, and it left nothing on screen "
                             + "to explain why.")
                 }
+            case .signedOut(let account, let harness):
+                // Go to Agent is the door that signs in, so it does not stop
+                // here: it starts the agent signed out and opens its terminal.
+                if thenGoTo {
+                    await self.startForSignIn(sessionId, name: name, account: account)
+                    return
+                }
+                // Every other door opens no terminal. It says which account,
+                // and which door. Not a failure: nothing is broken, and the
+                // record of 10 Dec counts launches that broke.
+                Permissions.log("revive: refused \(short), \(account) is signed out "
+                    + "(\(harness)); Go to Agent starts it for the sign-in")
+                await MainActor.run {
+                    self.showNotStarted(
+                        sessionId: sessionId, name: name, chip: Self.signedOutChip,
+                        card: "\(name) didn't start. "
+                            + AgentStart.signedOutSentence(account: account),
+                        hasMessage: hasMessage)
+                }
             case .account(let reason, let harness):
                 // The account's own sentence, on a card about this agent. No
                 // command for the clipboard: a terminal meets the same
@@ -2463,6 +2490,68 @@ extension AppDelegate {
                         about: (sessionId: sessionId, pid: nil, label: name))
                 }
             }
+        }
+    }
+
+    /// The chip for a start that stopped because the agent's saved account
+    /// is signed out. Short on purpose: the chip's lane is as narrow as 137
+    /// points beside a state label, and the sentence it stood for until 15
+    /// Dec 2026 was cut off at "SIGN-". The card under it has Go to Agent,
+    /// which is the door.
+    static let signedOutChip = "signed out"
+
+    /// Go to Agent on a stopped agent whose saved account is signed out (15
+    /// Dec 2026: "sign in should happen through the terminal").
+    ///
+    /// The agent starts signed out, which the harness allows: it draws the
+    /// conversation and writes "Not logged in · run /login" under its
+    /// prompt. The terminal opens on it, and the card says the one thing to
+    /// type. `start` and `open` are the drill's seams (`signedOutDoorDrill`).
+    func startForSignIn(
+        _ sessionId: String, name: String, account: String,
+        start: @escaping @Sendable (String) -> AgentStart.Outcome = { id in
+            AgentStart.ensureRunning(sessionId: id, unasked: false,
+                                     whenSignedOut: .startsForSignIn)
+        },
+        open: @escaping @Sendable (TmuxPaneAddress) -> Bool = { pane in
+            SessionLauncher.showPane(
+                pane: pane, why: "Go to Agent on a signed-out account; the sign-in is in its terminal")
+        }
+    ) async {
+        let short = sessionId.prefix(8)
+        // Off the main actor (rule 9): the start waits on the launcher's
+        // watch and then on registration, and opening a window is an
+        // AppleScript round trip.
+        let outcome = await Task.detached { start(sessionId) }.value
+        AgentStartRecord.record(outcome, via: .goToAgent, sessionId: sessionId)
+        guard case .started(_, let pane?, let pid, _) = outcome else {
+            // A second refusal for the same reason would send `say` back
+            // here. It cannot happen with `.startsForSignIn`, and a loop is
+            // not the way to find out.
+            if case .refused(.signedOut, _) = outcome {
+                Permissions.log("revive: \(short) refused as signed out twice; not asked again")
+                await MainActor.run {
+                    self.hud.showResult(
+                        "\(name) didn't start. \(account) is signed out.",
+                        about: (sessionId: sessionId, pid: nil, label: name))
+                }
+                return
+            }
+            await say(outcome, for: sessionId, name: name, thenGoTo: true)
+            return
+        }
+        let opened = await Task.detached { open(pane) }.value
+        Permissions.log("revive: \(short) started signed out for \(account)"
+            + (pid.map { ", live as pid \($0)" } ?? ", not registered yet")
+            + (opened ? "; its terminal is open for the sign-in" : "; no window could be opened"))
+        await MainActor.run {
+            if let pid { self.hud.attachLivePid(pid, sessionId: sessionId) }
+            self.hud.showResult(
+                "\(account) is signed out. "
+                + (opened ? "I opened \(name)'s terminal. Type /login there to sign in."
+                          : "\(name) is up in tmux pane \(pane.paneId), but I couldn't open "
+                            + "its terminal. Type /login there to sign in."),
+                about: (sessionId: sessionId, pid: pid, label: name))
         }
     }
 
@@ -2728,6 +2817,22 @@ extension AppDelegate {
                 launch?.abandon()
                 if let launch {
                     try? LaunchRecoveryStore.shared.update(launch.stagingKey) { $0.state = "unresolved" }
+                }
+                if case .failure(let error) = result, let account,
+                   let label = error.signedOutAccount {
+                    // A new agent has no conversation to draw and no terminal
+                    // to go to, so the sign-in itself is opened (15 Dec 2026).
+                    // The same command the Saved accounts window runs. Not a
+                    // launch failure: nothing is broken.
+                    Permissions.log("newSession: \(label) is signed out; opening its sign-in")
+                    await MainActor.run { [weak self] in
+                        self?.openShell(account.scopedCommand("claude auth login --claudeai"), in: dir)
+                        self?.hud.markLaunchFailed()
+                        self?.hud.showResult(
+                            "\(label) is signed out, so nothing started. I opened its sign-in "
+                            + "in a terminal. Start the agent again after you sign in.")
+                    }
+                    return
                 }
                 if case .failure(let error) = result {
                     // The reason, then the one line that reproduces it in a
