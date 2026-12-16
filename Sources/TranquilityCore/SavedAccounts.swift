@@ -31,6 +31,15 @@ public struct SavedAccount: Codable, Equatable, Sendable, Identifiable {
         return "env \(removed) CLAUDE_CONFIG_DIR=\(SessionLauncher.shellQuoted(root.path)) \(command)"
     }
 
+    /// The harness's own sign-in, for a terminal. It fills in the address
+    /// the entry was last signed in as, so the person does not have to
+    /// remember which one this entry is (`claude auth login --email`, read
+    /// from its help on 2.1.348). A new entry has no address yet.
+    public var signInCommand: String {
+        "claude auth login --claudeai"
+            + (email.map { " --email \(SessionLauncher.shellQuoted($0))" } ?? "")
+    }
+
     public static let authenticationOverrides = [
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_PROFILE",

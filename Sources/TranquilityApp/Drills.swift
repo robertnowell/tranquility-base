@@ -2757,11 +2757,14 @@ extension AppDelegate {
         hud.showIdle(rows: [])
 
         // A signed-out account (15 Dec 2026). A door that opens no terminal
-        // names the account and the door that signs in. Go to Agent starts
-        // the agent signed out and opens its terminal. The start and the
-        // window are the drill's own here: nothing is launched or opened.
+        // names the account, its address and the door that signs in. Go to
+        // Agent starts the agent signed out, opens its terminal and starts
+        // the sign-in there (16 Dec). The start, the window and the keys are
+        // the drill's own here: nothing is launched, opened or typed.
+        let address = "drill@example.com"
         let signedOut = AgentStart.Outcome.refused(
-            .signedOut(account: "Drill account", harness: ClaudeCodeAdapter().id), cwd: "/tmp")
+            .signedOut(account: "Drill account", email: address,
+                       harness: ClaudeCodeAdapter().id), cwd: "/tmp")
         hud.receiptChip?.stringValue = ""
         await say(signedOut, for: id, name: name, thenGoTo: false)
         var body = hud.face.body
@@ -2769,7 +2772,8 @@ extension AppDelegate {
                        body.contains("Drill account is signed out")
                            && hud.currentTarget?.sessionId == id))
         checks.append(("itNamesTheDoorThatSignsIn",
-                       body.contains("Go to Agent") && body.contains("/login")))
+                       body.contains("Go to Agent") && body.contains("sign-in")))
+        checks.append(("itNamesTheAddressOfTheAccount", body.contains(address)))
         hud.showIdle(rows: [])
 
         // With a recorded message the card is the message and the reason is
@@ -2797,29 +2801,67 @@ extension AppDelegate {
 
         let pane = TmuxPaneAddress(socketName: "selftest-no-server", paneId: "%0",
                                    sessionName: "selftest-signed-out", paneTty: "/dev/null")
-        let asked = Counter(), opened = Counter()
+        let asked = Counter(), opened = Counter(), signIns = Counter()
         await startForSignIn(
-            id, name: name, account: "Drill account",
+            id, name: name, account: "Drill account", email: address,
             start: { _ in
                 asked.increment()
                 return .started(how: .resumed, pane: pane, pid: 4242, cwd: "/tmp")
             },
-            open: { _ in opened.increment(); return true })
+            open: { _ in opened.increment(); return true },
+            signIn: { _ in signIns.increment(); return .browserOpened })
         body = hud.face.body
         checks.append(("goToAgentStartsASignedOutAgent", asked.value == 1))
         checks.append(("andOpensItsTerminal", opened.value == 1))
-        checks.append(("theCardSaysWhatToType",
-                       body.contains("Drill account is signed out") && body.contains("/login")
+        checks.append(("andStartsTheSignInItself", signIns.value == 1))
+        checks.append(("theCardNamesTheAddressToSignInAs",
+                       body.contains("Drill account is signed out") && body.contains(address)
+                           && body.contains("browser") && !body.contains("/login")
                            && hud.currentTarget?.sessionId == id))
+        hud.showIdle(rows: [])
+
+        // A sign-in that could not be started leaves the one thing to type.
+        await startForSignIn(
+            id, name: name, account: "Drill account", email: address,
+            start: { _ in .started(how: .resumed, pane: pane, pid: 4242, cwd: "/tmp") },
+            open: { _ in true },
+            signIn: { _ in .notStarted("the drill's pane says nothing") })
+        body = hud.face.body
+        checks.append(("aSignInThatDidNotStartSaysWhatToType",
+                       body.contains("/login") && body.contains(address)))
+        hud.showIdle(rows: [])
+
+        // Go to Agent on a running agent. One that is signed out gets its
+        // sign-in started and a card. One that is not gets neither.
+        var drillAccount = SavedAccount(label: "Drill account", configDirectory: "/tmp/tb-drill-account")
+        drillAccount.email = address
+        let account = drillAccount
+        await signInIfSignedOut(id, name: name, pane: { _ in pane }, account: { _ in account },
+                                signIn: { _ in .notStarted("its screen does not say so") })
+        var quiet = true
+        if case .result = hud.state { quiet = false }
+        checks.append(("aRunningAgentThatIsSignedInIsLeftAlone", quiet))
+        await signInIfSignedOut(id, name: name, pane: { _ in pane }, account: { _ in account },
+                                signIn: { _ in .browserOpened })
+        body = hud.face.body
+        checks.append(("aRunningSignedOutAgentGetsItsSignIn",
+                       body.contains("Drill account is signed out") && body.contains(address)
+                           && hud.currentTarget?.sessionId == id))
+        let touched = Counter()
+        await signInIfSignedOut(id, name: name, pane: { _ in pane }, account: { _ in nil },
+                                signIn: { _ in touched.increment(); return .browserOpened })
+        checks.append(("anAgentOfTheFirstAccountIsNotRead", touched.value == 0))
         hud.showIdle(rows: [])
 
         // A start that still refuses says so once. It does not ask again.
         let again = Counter()
         await startForSignIn(
-            id, name: name, account: "Drill account",
+            id, name: name, account: "Drill account", email: address,
             start: { _ in again.increment(); return signedOut },
-            open: { _ in opened.increment(); return true })
+            open: { _ in opened.increment(); return true },
+            signIn: { _ in signIns.increment(); return .browserOpened })
         checks.append(("aSecondRefusalIsNotALoop", again.value == 1 && opened.value == 1
+                       && signIns.value == 1
                        && hud.face.body.contains("Drill account is signed out")))
         hud.showIdle(rows: [])
 

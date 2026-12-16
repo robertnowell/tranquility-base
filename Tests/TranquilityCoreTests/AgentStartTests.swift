@@ -188,11 +188,13 @@ final class AgentStartTests: XCTestCase {
     /// is told which door signs in.
     func testASignedOutAccountIsItsOwnRefusalThatNamesTheAccountAndTheDoor() {
         let refused = ScriptError(message: "Account 2 is signed out.", worthRetrying: false,
-                                  accountRefused: true, signedOutAccount: "Account 2")
+                                  accountRefused: true, signedOutAccount: "Account 2",
+                                  signedOutEmail: "a@example.test")
         let outcome = AgentStart.ensureRunning(
             sessionId: id(), unasked: true,
             witness: witness(row(id(), .gone), starts: Counter(), resume: .failure(refused)))
-        XCTAssertEqual(outcome, .refused(.signedOut(account: "Account 2", harness: claude), cwd: here))
+        XCTAssertEqual(outcome, .refused(.signedOut(account: "Account 2", email: "a@example.test",
+                                                    harness: claude), cwd: here))
         XCTAssertEqual(outcome.word, "refused")
         XCTAssertEqual(outcome.reason, "Account 2 is signed out")
         guard case .refused(let said) = outcome.forReply else {
@@ -200,7 +202,9 @@ final class AgentStartTests: XCTestCase {
         }
         XCTAssertTrue(said.hasPrefix("Account 2 is signed out."))
         XCTAssertTrue(said.contains("Go to Agent"), "it names the door")
-        XCTAssertTrue(said.contains("/login"), "and what to type there")
+        XCTAssertTrue(said.contains("a@example.test"), "and the address it was signed in as")
+        XCTAssertEqual(AgentStart.signedOutSentence(account: "Account 2", email: nil),
+                       "Account 2 is signed out. Go to Agent opens its terminal and starts the sign-in.")
     }
 
     /// Every door asks the launcher to refuse a signed-out account. Only a

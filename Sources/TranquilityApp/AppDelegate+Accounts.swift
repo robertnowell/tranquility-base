@@ -39,7 +39,7 @@ extension AppDelegate {
         if !existing.isEmpty, response == .alertThirdButtonReturn {
             let selected = existing[picker.indexOfSelectedItem]
             // Reconnect retains the pinned identity. A different login needs its own entry.
-            openShell(selected.scopedCommand("claude auth login --claudeai"), in: AgentDefaults.directory(for: selected.id))
+            openShell(selected.scopedCommand(selected.signInCommand), in: AgentDefaults.directory(for: selected.id))
             return
         }
         guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
@@ -87,7 +87,7 @@ extension AppDelegate {
                     if importing {
                         self.hud.showResult("Saved \(saved.label). Choose it from New agent or Continue work with.")
                     } else {
-                        self.openShell(saved.scopedCommand("claude auth login --claudeai"), in: AgentDefaults.directory(for: saved.id))
+                        self.openShell(saved.scopedCommand(saved.signInCommand), in: AgentDefaults.directory(for: saved.id))
                         self.hud.showResult("Finish signing into \(saved.label) in the opened terminal. Then choose it from New agent.")
                     }
                 }
