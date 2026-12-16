@@ -570,6 +570,25 @@ public final class QueueStore: Sendable {
                 )
                 """)
         }
+        m.registerMigration("v23_event_entrypoint") { db in
+            // Who started the session, recorded by the hook from Claude
+            // Code's own environment. Until now the only record was the
+            // `entrypoint` line of the conversation file, and a `claude -p`
+            // run with --no-session-persistence writes no file: nothing said
+            // it was a machine's run, so it got a row and was read aloud
+            // (16 Dec 2026: ten rows from two runs of a five-way reviewer).
+            // Nullable on purpose, like `tty`: a row written before this is
+            // unknown, and the file answers for it.
+            try db.execute(sql: "ALTER TABLE events ADD COLUMN entrypoint TEXT")
+            try db.execute(sql: "DROP VIEW latest_per_session")
+            try db.execute(sql: """
+                CREATE VIEW latest_per_session AS
+                SELECT sessionId, max(rowid) AS latestId, hookEvent, createdAtMs,
+                       cwd, tty, promptId, transcriptPath, lastAssistantMessage,
+                       notificationMatcher, summaryText, earlierThisTurn, entrypoint
+                FROM events GROUP BY sessionId
+                """)
+        }
         return m
     }
 
@@ -945,6 +964,7 @@ public final class QueueStore: Sendable {
                 SELECT l.sessionId, l.latestId, l.createdAtMs, l.cwd, l.tty,
                        l.promptId, l.transcriptPath, l.lastAssistantMessage,
                        l.notificationMatcher, l.summaryText, l.hookEvent, l.earlierThisTurn,
+                       l.entrypoint,
                        cs.callsign, b.topic AS briefTopic,
                        c.heardThrough AS heardThrough
                 FROM latest_per_session l
@@ -993,6 +1013,7 @@ public final class QueueStore: Sendable {
             SELECT l.sessionId, l.latestId, l.createdAtMs, l.cwd, l.tty,
                    l.promptId, l.transcriptPath, l.lastAssistantMessage,
                    l.notificationMatcher, l.summaryText, l.hookEvent, l.earlierThisTurn,
+                   l.entrypoint,
                    cs.callsign, b.topic AS briefTopic,
                    c.heardThrough AS heardThrough
             FROM latest_per_session l
@@ -1065,6 +1086,7 @@ public final class QueueStore: Sendable {
                 SELECT l.sessionId, l.latestId, l.createdAtMs, l.cwd, l.tty,
                        l.promptId, l.transcriptPath, l.lastAssistantMessage,
                        l.notificationMatcher, l.summaryText, l.hookEvent, l.earlierThisTurn,
+                       l.entrypoint,
                        cs.callsign
                 FROM session_cursor c
                 JOIN latest_per_session l ON l.sessionId = c.sessionId
@@ -1089,6 +1111,7 @@ public final class QueueStore: Sendable {
                 SELECT l.sessionId, l.latestId, l.createdAtMs, l.cwd, l.tty,
                        l.promptId, l.transcriptPath, l.lastAssistantMessage,
                        l.notificationMatcher, l.summaryText, l.hookEvent, l.earlierThisTurn,
+                       l.entrypoint,
                        cs.callsign, b.topic AS briefTopic
                 FROM latest_per_session l
                 LEFT JOIN session_callsign cs ON cs.sessionId = l.sessionId
@@ -1114,6 +1137,7 @@ public final class QueueStore: Sendable {
                 SELECT l.sessionId, l.latestId, l.createdAtMs, l.cwd, l.tty,
                        l.promptId, l.transcriptPath, l.lastAssistantMessage,
                        l.notificationMatcher, l.summaryText, l.hookEvent, l.earlierThisTurn,
+                       l.entrypoint,
                        cs.callsign, b.topic AS briefTopic
                 FROM latest_per_session l
                 LEFT JOIN session_callsign cs ON cs.sessionId = l.sessionId
@@ -1171,6 +1195,7 @@ public final class QueueStore: Sendable {
                 SELECT e.sessionId, max(e.rowid) AS latestId, e.createdAtMs, e.cwd,
                        e.tty, e.promptId, e.transcriptPath, e.lastAssistantMessage,
                        e.notificationMatcher, e.summaryText, e.hookEvent, e.earlierThisTurn,
+                       e.entrypoint,
                        cs.callsign
                 FROM events e
                 LEFT JOIN session_callsign cs ON cs.sessionId = e.sessionId

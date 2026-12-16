@@ -202,6 +202,10 @@ extension AppDelegate {
                     && (switchedOn.contains(found.sessionId) || found.lastActivityAt >= lampSince)
             })
         }
+        // What the hook recorded about who started each stored session. The
+        // grid asks by path, and a run that saved no conversation file has
+        // only this record to say it was a machine's.
+        let recordedEntrypoints = SessionDiscovery.recordedEntrypoints(waiting + known)
         var inputs = GridAssembler.RowInputs(
             waiting: waiting,
             known: known,
@@ -211,7 +215,10 @@ extension AppDelegate {
             switchedOff: switchedOff,
             switchedOn: switchedOn,
             evidence: { SessionActivity.evidence(transcriptPath: $0, boundary: $1) },
-            isHeadless: { SessionDiscovery.isHeadless(transcriptPath: $0) },
+            isHeadless: { path in
+                SessionDiscovery.isHeadless(
+                    entrypoint: path.flatMap { recordedEntrypoints[$0] }, transcriptPath: path)
+            },
             family: { SessionLineage.family(of: $0) },
             supersedesWaiting: { delivering.supersedesWaiting($0, latestId: $1) },
             isInFlight: { delivering.isInFlight($0) },

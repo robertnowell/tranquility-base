@@ -417,6 +417,65 @@ final class CoordinatorTests: XCTestCase {
         XCTAssertEqual(try coordinator.waiting().map(\.sessionId), [])
     }
 
+    /// 16 Dec 2026, Robert's grid: ten rows with one project's name, one of
+    /// them read aloud. They were two runs of a reviewer that starts five
+    /// `claude -p --no-session-persistence` sessions. That flag writes no
+    /// conversation file, so the file could not say `sdk-cli`, and the
+    /// fail-open answer was "yours". The hook's own record says it now.
+    func testAHeadlessRunThatSavedNoFileDoesNotWait() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: [], since: since) })
+        let neverWritten = tmpDir.appendingPathComponent("never-written.jsonl").path
+        _ = try store.insert(event: QueuedEvent(
+            createdAtMs: 2_000_000, hookEvent: .stop, sessionId: "reviewer",
+            promptId: UUID().uuidString, cwd: "/tmp/pr-reviewer",
+            transcriptPath: neverWritten, lastAssistantMessage: "{\"findings\":[]}",
+            tty: "??", entrypoint: "sdk-cli"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: neverWritten))
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), [])
+    }
+
+    /// The same run before the first day is recorded, on the path a failed
+    /// probe takes: the store's whole set, less the machine's runs.
+    func testAHeadlessRunThatSavedNoFileIsNotAnnouncedWhenTheProbeFails() throws {
+        let coordinator = try makeCoordinator(agents: FailingAgents())
+        _ = try store.insert(event: QueuedEvent(
+            createdAtMs: 2_000, hookEvent: .stop, sessionId: "reviewer",
+            promptId: UUID().uuidString, cwd: "/tmp/pr-reviewer",
+            transcriptPath: tmpDir.appendingPathComponent("never-written.jsonl").path,
+            lastAssistantMessage: "done", tty: "??", entrypoint: "sdk-cli"))
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), [])
+    }
+
+    /// The asymmetry is kept. With no record from the hook and no file, the
+    /// session is somebody's: only a positive `sdk-cli` excludes. This is a
+    /// row stored before the hook recorded the word.
+    func testASessionWithNoRecordAndNoFileStillWaits() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: [], since: since) })
+        _ = try store.insert(event: QueuedEvent(
+            createdAtMs: 2_000_000, hookEvent: .stop, sessionId: "unknown",
+            promptId: UUID().uuidString, cwd: "/tmp/unknown",
+            transcriptPath: tmpDir.appendingPathComponent("gone.jsonl").path,
+            lastAssistantMessage: "done", tty: "??"))
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["unknown"])
+    }
+
+    /// A person's session keeps its turn when the hook recorded `cli`.
+    func testARecordedCliSessionWaits() throws {
+        let since = firstDay
+        let coordinator = try makeCoordinator(
+            sessionLive: false, lamps: { (on: [], since: since) })
+        _ = try store.insert(event: QueuedEvent(
+            createdAtMs: 2_000_000, hookEvent: .stop, sessionId: "person",
+            promptId: UUID().uuidString, cwd: "/tmp/person",
+            transcriptPath: try transcript("person", entrypoint: "cli"),
+            lastAssistantMessage: "done", tty: "ttys001", entrypoint: "cli"))
+        XCTAssertEqual(try coordinator.waiting().map(\.sessionId), ["person"])
+    }
+
     /// A probe that cannot answer changes nothing on this path. It used to
     /// return the store's whole set, unfiltered.
     func testAFailedProbeDoesNotChangeWhatWaitsUnderTheLampRule() throws {

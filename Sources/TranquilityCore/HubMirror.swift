@@ -943,7 +943,8 @@ public final class HubMirror: @unchecked Sendable {
     /// grid for correct reason."
     static func isRobot(_ session: WaitingSession?) -> Bool {
         if let cwd = session?.cwd, SessionDiscovery.isTemporary(cwd) { return true }
-        return SessionDiscovery.isHeadless(transcriptPath: session?.transcriptPath)
+        return SessionDiscovery.isHeadless(
+            entrypoint: session?.entrypoint, transcriptPath: session?.transcriptPath)
     }
 
     /// How many turns of a session's transcript the mirror reads.

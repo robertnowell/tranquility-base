@@ -125,6 +125,17 @@ record = {
     "lastAssistantMessage": msg,
     "notificationMatcher": p.get("matcher") or p.get("notification_type"),
     "tty": os.environ.get("VOICE_DISPATCH_TTY") or None,
+    # Who started this session, in Claude Code's own word: "cli" is a person
+    # at a terminal, "sdk-cli" is `claude -p`. It is in the session's
+    # environment and its hooks inherit it. Measured 16 Dec 2026 on 2.1.348
+    # and 2.1.349, one real session each: a terminal session reports "cli", a
+    # `claude -p` started from inside one reports "sdk-cli", and a terminal
+    # session started with "sdk-cli" already in its environment keeps
+    # "sdk-cli". Each conversation file that was written held the same word,
+    # so this record and the file agree. A run with --no-session-persistence
+    # writes no file, and then this is the only record. Filled in below, for
+    # Claude Code only.
+    "entrypoint": None,
     # For turn_completed (24 Oct 2026): which harness, from where its
     # transcript lives, the one field every harness fills differently.
     "harness": ("codex" if "/.codex/" in (p.get("transcript_path") or "")
@@ -135,6 +146,12 @@ record = {
 
 if not record["sessionId"]:
     sys.exit(0)
+
+# Only a Claude Code session's own value. A Codex session started from a
+# shell inside Claude Code inherits that shell's variable, which says how the
+# OTHER session started.
+if record["harness"] == "claude":
+    record["entrypoint"] = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or None
 
 # A RUNNING SESSION GETS NEW RULES AT ITS NEXT PROMPT, IN ANY HARNESS.
 #

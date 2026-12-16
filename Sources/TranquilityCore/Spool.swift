@@ -108,6 +108,8 @@ public struct SpoolDrainer: Sendable {
         var earlierThisTurn: String?
         var notificationMatcher: String?
         var tty: String?
+        /// Written by tbase-hook.sh since 16 Dec 2026. See `QueuedEvent.entrypoint`.
+        var entrypoint: String?
         /// Written by tbase-hook.sh since 24 Oct 2026. Older lines carry none,
         /// and the transcript's location answers instead.
         var harness: String?
@@ -137,7 +139,8 @@ public struct SpoolDrainer: Sendable {
                 lastAssistantMessage: lastAssistantMessage,
                 earlierThisTurn: earlierThisTurn,
                 notificationMatcher: notificationMatcher,
-                tty: tty
+                tty: tty,
+                entrypoint: entrypoint
             )
         }
     }
