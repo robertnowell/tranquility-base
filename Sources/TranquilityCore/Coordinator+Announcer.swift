@@ -206,7 +206,8 @@ extension Coordinator {
         // after its last turn: see `QueueStore.litWaitingSessions`.
         if let lit = lamps?() {
             let lamp = try store.litWaitingSessions(on: lit.on, since: lit.since) {
-                !SessionDiscovery.isHeadless(transcriptPath: $0.transcriptPath)
+                !SessionDiscovery.isHeadless(
+                    entrypoint: $0.entrypoint, transcriptPath: $0.transcriptPath)
             }
             // A remote agent waits by its provider's word, whatever its
             // lamp. It has no transcript on this Mac and few rows, so the
@@ -291,7 +292,10 @@ extension Coordinator {
     /// 2.3GB of log in five days. Those 157 were headless. They stop being
     /// swept at all now.
     private func yours(_ sessions: [WaitingSession]) -> [WaitingSession] {
-        sessions.filter { !SessionDiscovery.isHeadless(transcriptPath: $0.transcriptPath) }
+        sessions.filter {
+            !SessionDiscovery.isHeadless(
+                entrypoint: $0.entrypoint, transcriptPath: $0.transcriptPath)
+        }
     }
 
     // MARK: - The sweep

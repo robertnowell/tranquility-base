@@ -75,6 +75,12 @@ public struct QueuedEvent: Codable, FetchableRecord, PersistableRecord, Identifi
     /// The hook's controlling terminal. "??" means headless. Nil means the row
     /// predates this being recorded, which is unknown rather than headless.
     public var tty: String?
+    /// Who started the session, in Claude Code's own word, as the hook's
+    /// environment gave it: `cli` is a person at a terminal, `sdk-cli` is
+    /// `claude -p`. Nil when the hook did not record it (a row from before
+    /// 16 Dec 2026, a Codex session, a polled provider), and then the
+    /// conversation file answers. See `SessionDiscovery.isHeadless`.
+    public var entrypoint: String?
     public var summaryText: String?
     public var summaryError: String?
     public var announcedAtMs: Int64?
@@ -91,6 +97,7 @@ public struct QueuedEvent: Codable, FetchableRecord, PersistableRecord, Identifi
         earlierThisTurn: String? = nil,
         notificationMatcher: String? = nil,
         tty: String? = nil,
+        entrypoint: String? = nil,
         summaryText: String? = nil,
         summaryError: String? = nil,
         announcedAtMs: Int64? = nil
@@ -106,6 +113,7 @@ public struct QueuedEvent: Codable, FetchableRecord, PersistableRecord, Identifi
         self.earlierThisTurn = earlierThisTurn
         self.notificationMatcher = notificationMatcher
         self.tty = tty
+        self.entrypoint = entrypoint
         self.summaryText = summaryText
         self.summaryError = summaryError
         self.announcedAtMs = announcedAtMs
@@ -418,6 +426,10 @@ public struct WaitingSession: Codable, FetchableRecord, Sendable {
     /// queries that do not join it, which reads as "not heard" — the safe
     /// direction, since the worst outcome is announcing something once more.
     public var heardThrough: Int64? = nil
+    /// The latest event's `entrypoint` as the hook recorded it. Nil when the
+    /// hook recorded none, and on queries that do not select it. Nil means
+    /// "ask the conversation file", never "a person".
+    public var entrypoint: String? = nil
 
     /// Has this event been OPENED — any audio reached the user and either
     /// played out or was stopped by them (re-ruled 13 Aug; before that it

@@ -688,8 +688,41 @@ public enum SessionDiscovery {
     /// session costs the work.
     public static func isHeadless(_ entrypoint: String?) -> Bool { entrypoint == "sdk-cli" }
 
+    /// The question asked of a stored session: the hook's record first, then
+    /// the conversation file.
+    ///
+    /// The file was the only instrument until 16 Dec 2026, and a run with
+    /// `--no-session-persistence` writes none. That day ten rows on the grid
+    /// were two runs of a reviewer that starts five `claude -p` sessions
+    /// with that flag, and one of them was read aloud: no file, so no
+    /// `sdk-cli`, so the fail-open "yours". The hook now records the same
+    /// word from Claude Code's environment (`QueuedEvent.entrypoint`), and it
+    /// is there from the session's first event, before any file is.
+    ///
+    /// The asymmetry holds. A recorded `sdk-cli` excludes. A recorded `cli`,
+    /// or a word a later Claude Code invents, is yours and the file is not
+    /// asked. Nothing recorded is not an answer, and the file is asked as
+    /// before.
+    public static func isHeadless(entrypoint: String?, transcriptPath: String?) -> Bool {
+        if let entrypoint, !entrypoint.isEmpty { return isHeadless(entrypoint) }
+        return isHeadless(transcriptPath: transcriptPath)
+    }
+
+    /// The hook's record for each conversation file the store names, for a
+    /// caller that asks by path (the grid). A path with no record is absent,
+    /// and `isHeadless(entrypoint:transcriptPath:)` then asks the file.
+    public static func recordedEntrypoints(_ sessions: [WaitingSession]) -> [String: String] {
+        var byPath: [String: String] = [:]
+        for session in sessions {
+            guard let path = session.transcriptPath, let entry = session.entrypoint,
+                  !entry.isEmpty, byPath[path] == nil else { continue }
+            byPath[path] = entry
+        }
+        return byPath
+    }
+
     /// The same question asked of a transcript on disk, for callers that hold a
-    /// path rather than a parsed head — the announcer, in particular.
+    /// path rather than a parsed head.
     ///
     /// Memoised without expiry once the file has named its entrypoint,
     /// because that is fixed the moment a session starts: it cannot become
