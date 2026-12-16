@@ -109,6 +109,7 @@ extension Coordinator {
         switch await transport.send(text: text, to: dispatchTarget) {
         case .confirmed(let latencyMs):
             attachments.resolve(utteranceId: utterance.id, landed: true)
+            Coordinator.noteContinuation(text, sessionId: target.sessionId)
             utterance.status = .confirmed
             utterance.confirmedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
             try store.update(utterance: utterance)
@@ -116,6 +117,7 @@ extension Coordinator {
                                sessionId: target.sessionId, pid: nil)
         case .queued:
             attachments.resolve(utteranceId: utterance.id, landed: true)
+            Coordinator.noteContinuation(text, sessionId: target.sessionId)
             utterance.status = .confirmed
             try store.update(utterance: utterance)
             return .queued(text: text, sessionId: target.sessionId, pid: nil)

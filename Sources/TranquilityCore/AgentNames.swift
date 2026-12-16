@@ -35,6 +35,9 @@ public struct AgentNameBook: Codable, Equatable, Sendable {
     public struct Entry: Codable, Equatable, Sendable {
         public var name: String
         public var source: Source
+        /// A clone has no new instruction at launch. Keep that fact on disk
+        /// so its first delivered message can replace the temporary name.
+        public var pendingSourceName: String?
         public init(name: String, source: Source) {
             self.name = name
             self.source = source
@@ -80,6 +83,14 @@ public struct AgentNameBook: Codable, Equatable, Sendable {
     public mutating func rekey(from oldSessionId: String, to newSessionId: String) {
         guard let entry = names.removeValue(forKey: oldSessionId) else { return }
         names[newSessionId] = entry
+    }
+
+    public mutating func awaitFirstInstruction(for sessionId: String, sourceName: String,
+                                              temporaryName: String,
+                                              origin: (String) -> String = { $0 }) {
+        guard entry(for: sessionId, origin: origin) == nil else { return }
+        give(temporaryName, to: sessionId, source: .auto, origin: origin)
+        names[origin(sessionId)]?.pendingSourceName = sourceName
     }
 
     /// One line, no control characters, and short enough for a row: a name
@@ -174,6 +185,21 @@ public final class AgentNameStore: @unchecked Sendable {
 ///
 /// Pure. The app makes the call and stores the answer.
 public enum AgentNamer {
+
+    /// A useful immediate name even when the naming service is unavailable.
+    /// A spoken message can contain the assistant's recap before the user's words.
+    public static func instructionName(_ message: String) -> String {
+        let instruction = userInstruction(in: message)
+        return String(AgentNameBook.tidy(instruction).split(whereSeparator: \.isWhitespace)
+            .prefix(8).joined(separator: " ").prefix(60))
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!? "))
+    }
+
+    public static func userInstruction(in message: String) -> String {
+        (message.range(of: "[user]:", options: .backwards)
+            .map { String(message[$0.upperBound...]) } ?? message)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     public static let system = """
         You name one coding-agent session in a list of sessions. \

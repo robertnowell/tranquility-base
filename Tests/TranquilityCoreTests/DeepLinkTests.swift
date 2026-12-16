@@ -107,7 +107,7 @@ final class DeepLinkTests: XCTestCase {
     func testDiscussOnAQuietLiveRowReadsTheCard() {
         let row = SessionRow(id: "f8a08ca3-3bcf-45ba-b08b-00d441e0a62f", name: "Tranquility Base setup",
                              aux: "", lamp: .running)
-        XCTAssertEqual(SessionRow.action(for: row), .goToAgent)
+        XCTAssertEqual(SessionRow.action(for: row), .announce)
         XCTAssertEqual(
             DeepLink.discussDestination(rowAction: SessionRow.action(for: row), lamp: row.lamp,
                                         hasCompletedTurn: true),
@@ -115,7 +115,7 @@ final class DeepLinkTests: XCTestCase {
         XCTAssertEqual(
             DeepLink.discussDestination(rowAction: SessionRow.action(for: row), lamp: row.lamp,
                                         hasCompletedTurn: false),
-            .agentTerminal)
+            .conversationCard)
     }
 
     /// The 9 Sep incident: a finished Codex agent, exited, directory still
