@@ -26,6 +26,8 @@ with tempfile.TemporaryDirectory(prefix="tb-saved-accounts-ui-") as scratch:
     if os.path.exists(shot): shutil.copyfile(shot, "/tmp/tb-saved-accounts-grid.png")
     management = scratch + "/support/account-management.png"
     if os.path.exists(management): shutil.copyfile(management, "/tmp/tb-account-management.png")
+    settings = scratch + "/support/account-settings.png"
+    if os.path.exists(settings): shutil.copyfile(settings, "/tmp/tb-account-settings.png")
     print(result.stdout, end="")
     if result.returncode:
         print(result.stderr, file=sys.stderr, end="")

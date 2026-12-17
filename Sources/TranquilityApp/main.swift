@@ -2633,10 +2633,15 @@ if CommandLine.arguments.contains("--selftest-start-live") {
 
 // Account UI only: no delegate, microphone, rules repair or live-app ownership.
 if CommandLine.arguments.contains("--selftest-saved-accounts") {
-    _ = NSApplication.shared
-    let passed = SavedAccountsDrill.run()
-    print(passed ? "Saved accounts UI: PASS" : "Saved accounts UI: FAIL")
-    exit(passed ? 0 : 1)
+    let probeApplication = NSApplication.shared
+    probeApplication.setActivationPolicy(.accessory)
+    Task { @MainActor in
+        let passed = await SavedAccountsDrill.run()
+        print(passed ? "Saved accounts UI: PASS" : "Saved accounts UI: FAIL")
+        exit(passed ? 0 : 1)
+    }
+    probeApplication.run()
+    exit(1)
 }
 
 // Product choices lived in the production bundle's defaults before Dev had a

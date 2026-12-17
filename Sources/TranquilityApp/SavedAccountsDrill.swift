@@ -4,7 +4,7 @@ import TranquilityCore
 /// Real tiles and pointer actions, isolated from the running application's services.
 @MainActor
 enum SavedAccountsDrill {
-    static func run() -> Bool {
+    static func run() async -> Bool {
         let support = QueueStore.supportDirectory.resolvingSymlinksInPath()
         let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
         guard ProcessInfo.processInfo.environment["VOICE_DISPATCH_SUPPORT_DIR"] != nil,
@@ -70,6 +70,7 @@ enum SavedAccountsDrill {
             let named = StatusHUD.agentTiles()
             check("main menu shows its verified email", named.contains { $0.id == ClaudeCodeAdapter().id && $0.name == "Claude · personal@example.test" })
             check("unfinished setup names its signed-out state", named.contains { $0.id == pending.id && $0.name.contains("Not signed in") })
+            check("unfinished setup cannot appear ready", named.first { $0.id == pending.id }?.standing.isReady == false)
             let manager = AccountsWindow()
             var action: (String, String)?
             manager.onAction = { action = ($0, $1) }
@@ -79,7 +80,12 @@ enum SavedAccountsDrill {
             check("account management offers adding", manager.actionButtons.contains { $0.identifier?.rawValue == "add:" })
             check("account management offers rename", manager.actionButtons.contains { $0.identifier?.rawValue == "rename:" + account.id })
             manager.window?.orderFront(nil)
+            try await Task.sleep(for: .milliseconds(250))
+            manager.window?.layoutIfNeeded()
             manager.window?.contentView?.layoutSubtreeIfNeeded()
+            check("account actions have visible bounds", manager.actionButtons.allSatisfy {
+                $0.frame.width > 0 && $0.frame.height > 0 && $0.window?.isVisible == true
+            })
             if let view = manager.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("account-management.png"))
@@ -92,8 +98,19 @@ enum SavedAccountsDrill {
             manager.window?.orderOut(nil)
             var manageRequested = false
             hud.onManageAccounts = { manageRequested = true }
+            hud.showSettings(voices: [], roster: [], note: "", tab: .agents)
+            try await Task.sleep(for: .milliseconds(250))
+            hud.panel?.contentView?.layoutSubtreeIfNeeded()
+            check("Settings account control is visible", !hud.manageAccountsButton.isHidden
+                  && hud.manageAccountsButton.window?.isVisible == true
+                  && hud.manageAccountsButton.frame.height > 0)
+            if let view = hud.panel?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("account-settings.png"))
+            }
             hud.manageAccountsButton.performClick(nil)
             check("Settings exposes account management", manageRequested)
+            hud.hide()
             window.orderFront(nil)
             window.layoutIfNeeded()
             check("all account tiles have usable bounds", buttons.allSatisfy { $0.frame.width > 0 && $0.frame.height > 0 && $0.frame.maxX <= grid.bounds.width + 1 })

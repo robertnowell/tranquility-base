@@ -50,7 +50,7 @@ extension AppDelegate {
                 guard let self else { return }
                 self.accountRefreshInProgress = false
                 self.accountsWindow?.reload()
-                self.hud.agentGrid?.update(agents: StatusHUD.agentTiles(), selected: AgentDefaults.defaultTarget)
+                self.hud.refreshAccountChoices()
             }
         }
     }
@@ -115,10 +115,13 @@ extension AppDelegate {
     private func accountChoicesChanged() {
         let choices = StatusHUD.agentTiles()
         if !choices.contains(where: { $0.id == AgentDefaults.defaultTarget }) {
-            AgentDefaults.defaultTarget = choices.first(where: { $0.standing.isReady })?.id ?? CodexAdapter().id
+            AgentDefaults.defaultTarget = choices.first(where: {
+                $0.standing.isReady && (SavedAccountStore.shared.backend($0.id) != ClaudeCodeAdapter().id
+                    || AccountPresentationStore.shared.value($0.id).state == .signedIn)
+            })?.id ?? CodexAdapter().id
         }
         accountsWindow?.reload()
-        hud.agentGrid?.update(agents: choices, selected: AgentDefaults.defaultTarget)
+        hud.refreshAccountChoices()
         hud.onDefaultHarnessChanged?()
     }
 

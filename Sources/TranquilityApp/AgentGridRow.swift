@@ -19,12 +19,7 @@ import TranquilityCore
 /// in to something TB cannot then use is worse than no tile.
 final class AgentGridRow: NSView {
 
-    /// **Four across, so today's four agents are one row.**
-    ///
-    /// Three columns wrapped the fourth onto a second row and doubled the
-    /// grid's height, which pushed LAUNCH and DIRECTORY off the bottom of the
-    /// panel. Robert, with the screenshot: *"the UI is getting cut off at the
-    /// bottom."*
+    /// Four compact backend tiles, or two wider columns for account addresses.
     static let columns = 4
     static let tileHeight: CGFloat = 86
     var columnCount: Int { agents.contains { $0.name.contains(" · ") } ? 2 : Self.columns }
@@ -218,8 +213,23 @@ extension StatusHUD {
                 guard !observation.hidden else { return nil }
                 let name = accounts.isEmpty && observation.state == .unchecked
                     ? agent.name : observation.menuName(label: label)
-                return AgentRoster.Agent(id: id, name: name, glyph: agent.glyph, standing: agent.standing)
+                let standing: AgentRoster.Standing
+                if agent.standing.isReady && observation.state == .signedOut {
+                    standing = .needsSetup(.signIn("Sign in"))
+                } else if agent.standing.isReady && observation.state == .attention {
+                    standing = .needsSetup(.signIn("Check sign-in"))
+                } else { standing = agent.standing }
+                return AgentRoster.Agent(id: id, name: name, glyph: agent.glyph, standing: standing)
             }
+        }
+    }
+
+    func refreshAccountChoices() {
+        agentGrid?.update(agents: Self.agentTiles(), selected: AgentDefaults.defaultTarget)
+        if case .settings = state, let panel {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            resizeToFit(panel)
+            position(panel)
         }
     }
 }
