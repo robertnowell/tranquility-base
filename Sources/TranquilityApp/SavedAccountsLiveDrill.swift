@@ -68,7 +68,13 @@ enum SavedAccountsLiveDrill {
 
             func send(_ session: String, text: String, expectsPointer: String? = nil) async throws {
                 guard let coordinator = delegate.coordinator else { throw Failure(message: "Missing coordinator") }
-                let reply = try await coordinator.submitTypedReply(text: text, to: session)
+                // A unique receipt cannot match text quoted from the source's
+                // transcript. Only a new destination record can prove this send.
+                let receipt = "TB_ACCOUNT_RECEIPT_" + UUID().uuidString
+                let instruction = text + " Acceptance receipt: " + receipt
+                let path = TranscriptArchive.transcriptPath(forSessionId: session)
+                let watermark = TranscriptWatcher.fileSize(atPath: path)
+                let reply = try await coordinator.submitTypedReply(text: instruction, to: session)
                 guard case .readyToSend(let utterance, let outgoing, _, let actual) = reply else {
                     throw Failure(message: "Typed reply was not prepared")
                 }
@@ -77,7 +83,21 @@ enum SavedAccountsLiveDrill {
                     try require(outgoing.contains(expectsPointer) && outgoing.contains(text), "handoff pointer and typed instruction travel together")
                 }
                 let outcome = try await coordinator.confirmAndSend(utteranceId: utterance)
-                guard case .dispatched = outcome else { throw Failure(message: "Native dispatch was not confirmed: \(outcome)") }
+                switch outcome {
+                case .dispatched, .queued: break
+                default: throw Failure(message: "Native dispatch was not accepted: \(outcome)")
+                }
+                // Queued is a valid transport result, not proof of a transcript
+                // write. Require independent fresh native evidence in both cases.
+                let witnessed = await TranscriptWatcher.waitForUserText(receipt, sessionId: session,
+                    knownPath: path, timeout: 15, pollInterval: 0.1, fromByteOffset: watermark)
+                try require(witnessed, "fresh native transcript contains this delivery's unique receipt")
+                if let expectsPointer {
+                    let pointerWitnessed = await TranscriptWatcher.waitForUserText(expectsPointer,
+                        sessionId: session, knownPath: path, timeout: 2, pollInterval: 0.1,
+                        fromByteOffset: watermark)
+                    try require(pointerWitnessed, "fresh destination transcript contains the source pointer")
+                }
                 try require(coordinator.attachments.staged(for: session).isEmpty, "confirmed delivery clears only its destination draft")
                 print("PASS native transcript confirms delivery to \(session)")
             }
