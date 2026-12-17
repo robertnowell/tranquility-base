@@ -233,14 +233,25 @@ public struct SavedAccountIdentity: Sendable, Equatable {
         }
         return identity
     }
-    public static func read(account: SavedAccount, directory: URL? = nil) throws -> SavedAccountIdentity {
+    static func statusEnvironment(account: SavedAccount, usesDefaultProfile: Bool,
+                                  base: [String: String]) -> [String: String] {
+        var environment = base
+        for key in SavedAccount.authenticationOverrides { environment.removeValue(forKey: key) }
+        // Explicitly setting ~/.claude is NOT equivalent to the native default:
+        // the CLI selects a different identity file and credential namespace.
+        if usesDefaultProfile { environment.removeValue(forKey: "CLAUDE_CONFIG_DIR") }
+        else { environment["CLAUDE_CONFIG_DIR"] = account.root.path }
+        environment["PATH"] = ClaudeCodeAdapter().pathCandidates.joined(separator: ":")
+        return environment
+    }
+
+    public static func read(account: SavedAccount, directory: URL? = nil,
+                            usesDefaultProfile: Bool = false) throws -> SavedAccountIdentity {
         guard let binary = ClaudeAgentsCLI.resolveBinary() else {
             throw AccountConfigurationError.invalid("The agent executable is not installed.")
         }
-        var environment = ProcessInfo.processInfo.environment
-        for key in SavedAccount.authenticationOverrides { environment.removeValue(forKey: key) }
-        environment["CLAUDE_CONFIG_DIR"] = account.root.path
-        environment["PATH"] = ClaudeCodeAdapter().pathCandidates.joined(separator: ":")
+        let environment = statusEnvironment(account: account, usesDefaultProfile: usesDefaultProfile,
+                                            base: ProcessInfo.processInfo.environment)
         let unverified = AccountConfigurationError.invalid("Could not verify the saved login. Reconnect this account before launching.")
         // `finish`, not `run`: a signed-out profile prints its status and
         // exits 1, and that answer is the one this must read.

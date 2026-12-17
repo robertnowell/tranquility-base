@@ -33,8 +33,8 @@ enum SavedAccountsDrill {
             grid.update(agents: updated, selected: account.id)
             let buttons = grid.subviews.compactMap { $0 as? NSButton }
             check("new account creates a real tile", buttons.count == original.count + 1)
-            check("both saved accounts are named", updated.contains { $0.name == "Claude · Main" }
-                  && updated.contains { $0.name == "Claude · Personal" })
+            check("both saved accounts are named", updated.contains { $0.name.hasPrefix("Claude · Main") }
+                  && updated.contains { $0.name.hasPrefix("Claude · Personal") })
             var picked: String?
             grid.onSelect = { picked = $0; AgentDefaults.defaultTarget = $0 }
             buttons.first { $0.identifier?.rawValue == account.id }?.performClick(nil)
@@ -57,6 +57,43 @@ enum SavedAccountsDrill {
             editable.attributedStringValue = ChromeType.line(editable.stringValue,
                 font: StateLegend.Face.chrome(9), color: StateLegend.Palette.ink, tracking: 1.1)
             check("composed label punctuation passes", StatusHUD.uncomposedChromeMarks(editable).isEmpty)
+            try AccountPresentationStore.shared.update(ClaudeCodeAdapter().id) {
+                $0.state = .signedIn; $0.email = "personal@example.test"; $0.organization = "personal-org"
+            }
+            try AccountPresentationStore.shared.update(account.id) {
+                $0.state = .signedIn; $0.email = "work@example.test"; $0.organization = "work-org"
+            }
+            let pending = SavedAccount(label: "Work setup · work@example.test",
+                                       configDirectory: support.appendingPathComponent("pending").path)
+            try SavedAccountStore.shared.save(pending)
+            try AccountPresentationStore.shared.update(pending.id) { $0.state = .signedOut }
+            let named = StatusHUD.agentTiles()
+            check("main menu shows its verified email", named.contains { $0.id == ClaudeCodeAdapter().id && $0.name == "Claude · personal@example.test" })
+            check("unfinished setup names its signed-out state", named.contains { $0.id == pending.id && $0.name.contains("Not signed in") })
+            let manager = AccountsWindow()
+            var action: (String, String)?
+            manager.onAction = { action = ($0, $1) }
+            manager.actionButtons.first { $0.identifier?.rawValue == "signin:" + pending.id }?.performClick(nil)
+            check("sign-in action keeps the selected account", action?.0 == "signin" && action?.1 == pending.id)
+            check("each account offers removal", manager.actionButtons.filter { $0.identifier?.rawValue.hasPrefix("remove:") == true }.count == 3)
+            check("account management offers adding", manager.actionButtons.contains { $0.identifier?.rawValue == "add:" })
+            check("account management offers rename", manager.actionButtons.contains { $0.identifier?.rawValue == "rename:" + account.id })
+            manager.window?.orderFront(nil)
+            manager.window?.contentView?.layoutSubtreeIfNeeded()
+            if let view = manager.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("account-management.png"))
+            }
+            try AccountPresentationStore.shared.update(pending.id) { $0.hidden = true }
+            manager.reload()
+            check("removed account leaves new-agent choices", !StatusHUD.agentTiles().contains { $0.id == pending.id })
+            check("removed account can be restored", manager.actionButtons.contains { $0.identifier?.rawValue == "restore:" + pending.id })
+            check("removed account retains its profile", SavedAccountStore.shared.account(pending.id) != nil)
+            manager.window?.orderOut(nil)
+            var manageRequested = false
+            hud.onManageAccounts = { manageRequested = true }
+            hud.manageAccountsButton.performClick(nil)
+            check("Settings exposes account management", manageRequested)
             window.orderFront(nil)
             window.layoutIfNeeded()
             check("all account tiles have usable bounds", buttons.allSatisfy { $0.frame.width > 0 && $0.frame.height > 0 && $0.frame.maxX <= grid.bounds.width + 1 })

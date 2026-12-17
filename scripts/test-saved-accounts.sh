@@ -24,6 +24,8 @@ with tempfile.TemporaryDirectory(prefix="tb-saved-accounts-ui-") as scratch:
         sys.exit("Saved accounts onboarding UI timed out")
     shot = scratch + "/support/account-grid.png"
     if os.path.exists(shot): shutil.copyfile(shot, "/tmp/tb-saved-accounts-grid.png")
+    management = scratch + "/support/account-management.png"
+    if os.path.exists(management): shutil.copyfile(management, "/tmp/tb-account-management.png")
     print(result.stdout, end="")
     if result.returncode:
         print(result.stderr, file=sys.stderr, end="")

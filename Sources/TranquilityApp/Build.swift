@@ -723,8 +723,14 @@ extension StatusHUD {
             self.onDefaultHarnessChanged?()
         }
         agentGrid.onSetUp = { [weak self] agent, step in
-            self?.onAgentNeedsSetUp?(agent, step)
+            if case .signIn = step,
+               agent == ClaudeCodeAdapter().id || SavedAccountStore.shared.account(agent) != nil {
+                self?.onAccountSignIn?(agent)
+            } else { self?.onAgentNeedsSetUp?(agent, step) }
         }
+        manageAccountsButton = NSButton(title: "Manage accounts…", target: self, action: #selector(manageAccountsPicked))
+        manageAccountsButton.bezelStyle = .rounded
+        manageAccountsButton.isHidden = true
         // Viewing a harness's settings and making it the one New Agent
         // launches are different questions (see HarnessPickerRow's own doc
         // comment) — this is the only place `AgentDefaults.defaultTarget`
@@ -861,7 +867,7 @@ extension StatusHUD {
                                         searchList, waitingRows, bodyLabel,
                                         stripRule, stripLabel, trayRow, gridFooter,
                                         countdownBar, micRow, meter,
-                                        settingsTabs, agentGrid, launchRow, directoryRow,
+                                        settingsTabs, agentGrid, manageAccountsButton, launchRow, directoryRow,
                                         voiceList, setupScroll, hintLabel, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading

@@ -12,6 +12,10 @@ import TranquilityCore
 /// `tbase` without any of this.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var accountsWindow: AccountsWindow?
+    var accountRefreshInProgress = false
+    var accountActivationObserver: NSObjectProtocol?
+
 
     /// Every voice with a checkmark, across BOTH rosters.
     ///
