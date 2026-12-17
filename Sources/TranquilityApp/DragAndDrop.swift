@@ -295,7 +295,10 @@ final class TrayLineEditor: NSTextView {
 /// set changes, while rows only ever grow downward — the geometry the panel
 /// already handles by anchoring its top edge.
 final class TrayRowView: NSStackView, NSTextFieldDelegate {
-    func controlTextDidChange(_ note: Notification) { onComposeChanged?(compose.stringValue) }
+    func controlTextDidChange(_ note: Notification) {
+        fitComposeHeight()
+        onComposeChanged?(compose.stringValue)
+    }
     /// The caret is quiet, not hidden (ruled 9 Dec 2026; see
     /// `TrayLineField.caretColor`). AppKit can hand the line a fresh editor,
     /// so the colour is set again when editing begins. Only the colour: the
@@ -334,6 +337,55 @@ final class TrayRowView: NSStackView, NSTextFieldDelegate {
     var onComposeReturn: ((String) -> Void)?
     var onComposeEscape: (() -> Void)?
 
+    /// The typed line wraps (ruled 9 Dec 2026, #816: "put a width on it and
+    /// have the text wrap, just normal chat stuff"). Until then it was one
+    /// line that scrolled sideways, and a long message ran out of sight
+    /// under the paperclip.
+    ///
+    /// The width is fixed and the height follows the words, one line at a
+    /// time, up to `composeLineLimit`. One line is exactly the 18 points it
+    /// always was, so an empty or short line changes nothing on the card.
+    /// Past the limit the line stops growing: a card is not a text editor,
+    /// and a tray taller than this pushes the actions off a small screen.
+    static let composeRowWidth: CGFloat = 348
+    static let composeLineLimit = 8
+    static let composeOneLine: CGFloat = 18
+    /// The row is the line plus this much air, two points above and below.
+    static let composeRowPadding: CGFloat = 4
+    private var composeHeight: NSLayoutConstraint!
+    /// The line became taller or shorter. The panel refits; nothing else
+    /// on the card is repainted, for the reason a keystroke repaints only
+    /// the Send door (15 Sep: "the typing is super slow").
+    var onComposeHeightChanged: (() -> Void)?
+
+    /// The width the words wrap in: the row, less the paperclip and its gap.
+    private var composeTextWidth: CGFloat { Self.composeRowWidth - 20 - 8 }
+
+    /// How many lines these words take at the line's width, at least one.
+    func composeLines(for text: String) -> Int {
+        guard let font = compose.font, !text.isEmpty else { return 1 }
+        let line = NSLayoutManager().defaultLineHeight(for: font)
+        // The field editor insets its text two points on each side.
+        let box = NSSize(width: composeTextWidth - 4, height: .greatestFiniteMagnitude)
+        let used = (text as NSString).boundingRect(
+            with: box, options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font])
+        return max(1, Int((used.height / line).rounded()))
+    }
+
+    /// Give the line the height its words need. Called when the words
+    /// change by typing, and when the panel sets or clears them.
+    func fitComposeHeight() {
+        guard let font = compose.font else { return }
+        let text = compose.currentEditor()?.string ?? compose.stringValue
+        let lines = min(composeLines(for: text), Self.composeLineLimit)
+        let line = ceil(NSLayoutManager().defaultLineHeight(for: font))
+        let wanted = Self.composeOneLine + CGFloat(lines - 1) * line
+        guard abs(composeHeight.constant - wanted) > 0.5 else { return }
+        composeHeight.constant = wanted
+        onComposeHeightChanged?()
+    }
+
     init() {
         attach = ConsoleButton(image: NSImage(systemSymbolName: "paperclip",
                                               accessibilityDescription: StateLegend.attachTitle)!
@@ -361,13 +413,14 @@ final class TrayRowView: NSStackView, NSTextFieldDelegate {
                          .foregroundColor: StateLegend.Palette.faint])
         // NOT single-line mode: it trims the cell to the cap height and cut
         // the placeholder's ascenders and descenders ("text is cut off from
-        // the hint", 15 Sep). One line by maximumNumberOfLines and no wrap,
-        // scrollable so a long line moves under the field instead of
-        // growing it, and a fixed height with room for the whole glyph.
-        compose.lineBreakMode = .byClipping
-        compose.maximumNumberOfLines = 1
-        compose.cell?.wraps = false
-        compose.cell?.isScrollable = true
+        // the hint", 15 Sep). The words wrap at the line's width and the
+        // line grows downward with them (9 Dec, #816); it was one line that
+        // scrolled sideways under the field.
+        compose.lineBreakMode = .byWordWrapping
+        compose.maximumNumberOfLines = Self.composeLineLimit
+        compose.cell?.wraps = true
+        compose.cell?.isScrollable = false
+        compose.preferredMaxLayoutWidth = composeTextWidth
         compose.delegate = self
         compose.translatesAutoresizingMaskIntoConstraints = false
 
@@ -380,15 +433,20 @@ final class TrayRowView: NSStackView, NSTextFieldDelegate {
 
         composeRow.translatesAutoresizingMaskIntoConstraints = false
         composeRow.addSubview(compose); composeRow.addSubview(attach)
+        // The row's height is the line's height plus its padding, so one
+        // line is the 22 points the row always was. The paperclip stays on
+        // the first line while the row grows under it.
+        composeHeight = compose.heightAnchor.constraint(equalToConstant: Self.composeOneLine)
+        let firstLineCentre = (Self.composeOneLine + Self.composeRowPadding) / 2
         NSLayoutConstraint.activate([
-            composeRow.widthAnchor.constraint(equalToConstant: 348),
-            composeRow.heightAnchor.constraint(equalToConstant: 22),
+            composeRow.widthAnchor.constraint(equalToConstant: Self.composeRowWidth),
             compose.leadingAnchor.constraint(equalTo: composeRow.leadingAnchor),
-            compose.centerYAnchor.constraint(equalTo: composeRow.centerYAnchor),
-            compose.heightAnchor.constraint(equalToConstant: 18),
+            compose.topAnchor.constraint(equalTo: composeRow.topAnchor, constant: Self.composeRowPadding / 2),
+            compose.bottomAnchor.constraint(equalTo: composeRow.bottomAnchor, constant: -Self.composeRowPadding / 2),
+            composeHeight,
             compose.trailingAnchor.constraint(equalTo: attach.leadingAnchor, constant: -8),
             attach.trailingAnchor.constraint(equalTo: composeRow.trailingAnchor),
-            attach.centerYAnchor.constraint(equalTo: composeRow.centerYAnchor),
+            attach.centerYAnchor.constraint(equalTo: composeRow.topAnchor, constant: firstLineCentre),
             attach.widthAnchor.constraint(equalToConstant: 20),
             attach.heightAnchor.constraint(equalToConstant: 20),
         ])
@@ -399,14 +457,20 @@ final class TrayRowView: NSStackView, NSTextFieldDelegate {
 
     @objc private func attachTapped() { onAttach?() }
 
+    /// For the drill: after it rewrites the line under the editor, the
+    /// insertion point goes back after the last word, as a person's would be.
+    func settleCaretForTesting() { compose.settleCaret() }
+
     /// Show the row and hand it the keys, or hide it when it is empty.
     func setComposing(_ on: Bool) {
         composeRow.isHidden = !(on || !compose.stringValue.isEmpty)
+        // The panel may have just put a kept draft on the line.
+        fitComposeHeight()
     }
     /// Whether the row is on screen: the panel shows the tray for it.
     var isComposeRowShown: Bool { !composeRow.isHidden }
     var composedText: String { compose.stringValue }
-    func clearComposed() { compose.stringValue = ""; composeRow.isHidden = true }
+    func clearComposed() { compose.stringValue = ""; composeRow.isHidden = true; fitComposeHeight() }
 
     func apply(_ next: [String]) {
         guard next != fragments else { return }

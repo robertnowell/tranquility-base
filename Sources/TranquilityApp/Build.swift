@@ -552,6 +552,12 @@ extension StatusHUD {
             self?.refreshSendDoor()
             self?.scheduleDraftSave()
         }
+        // The line wrapped onto another line, or back (9 Dec, #816): the
+        // panel is refitted to its content and nothing is repainted.
+        trayRow.onComposeHeightChanged = { [weak self] in
+            guard let self, let panel = self.panel else { return }
+            resizeToFit(panel); position(panel)
+        }
         // Return sends (re-ruled 15 Sep: "return enters it, that's not
         // needed, just do type a message"): the line is a message box, and
         // a message box sends on Return. Same door as the Send button.
