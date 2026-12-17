@@ -2561,6 +2561,13 @@ if let flag = CommandLine.arguments.firstIndex(of: "--write-iconset"),
     }
 }
 
+// AppKit reads this stored delay in milliseconds, rather than the registration
+// domain. Set the app's preference before creating views, preserving any explicit
+// user preference. This does not change other applications' tooltip delays.
+if UserDefaults.standard.object(forKey: "NSInitialToolTipDelay") == nil {
+    UserDefaults.standard.set(200, forKey: "NSInitialToolTipDelay")
+}
+
 // Isolated UI regression: no application delegate, hotkey, microphone or ownership lock.
 if CommandLine.arguments.contains("--selftest-capture-diagnostics") {
     _ = NSApplication.shared
