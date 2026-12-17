@@ -27,14 +27,14 @@ enum SavedAccountsDrill {
         window.contentView = content
         defer { window.orderOut(nil) }
         do {
-            let account = SavedAccount(label: "Personal", configDirectory: support.appendingPathComponent("profile").path)
+            let account = SavedAccount(label: "Work", configDirectory: support.appendingPathComponent("profile").path)
             try SavedAccountStore.shared.save(account)
             let updated = StatusHUD.agentTiles()
             grid.update(agents: updated, selected: account.id)
             let buttons = grid.subviews.compactMap { $0 as? NSButton }
             check("new account creates a real tile", buttons.count == original.count + 1)
             check("both saved accounts are named", updated.contains { $0.name.hasPrefix("Claude · Main") }
-                  && updated.contains { $0.name.hasPrefix("Claude · Personal") })
+                  && updated.contains { $0.name.hasPrefix("Claude · Work") })
             var picked: String?
             grid.onSelect = { picked = $0; AgentDefaults.defaultTarget = $0 }
             buttons.first { $0.identifier?.rawValue == account.id }?.performClick(nil)

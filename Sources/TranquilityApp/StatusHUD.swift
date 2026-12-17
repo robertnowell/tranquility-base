@@ -1441,7 +1441,14 @@ final class StatusHUD: NSObject {
                       tab: SettingsTab = .agents) {
         guard transition(to: .settings, because: "settings opened") else { return }
         currentTarget = nil
-        face = Face(title: "Voices", body: note, voices: voices, roster: roster)
+        let title: String
+        switch tab {
+        case .agents: title = "Agents"
+        case .voices: title = "Voices"
+        case .recent: title = "Recent audio"
+        case .setup: title = "Setup"
+        }
+        face = Face(title: title, body: note, voices: voices, roster: roster)
         face.settingsTab = tab
         render()
     }
