@@ -90,6 +90,7 @@ enum SavedAccountsDrill {
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("account-management.png"))
             }
+            await capture(manager.window, to: support.appendingPathComponent("account-management.png"))
             try AccountPresentationStore.shared.update(pending.id) { $0.hidden = true }
             manager.reload()
             check("removed account leaves new-agent choices", !StatusHUD.agentTiles().contains { $0.id == pending.id })
@@ -108,6 +109,7 @@ enum SavedAccountsDrill {
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("account-settings.png"))
             }
+            await capture(hud.panel, to: support.appendingPathComponent("account-settings.png"))
             hud.manageAccountsButton.performClick(nil)
             check("Settings exposes account management", manageRequested)
             hud.hide()
@@ -121,5 +123,20 @@ enum SavedAccountsDrill {
         } catch { check("account setup fixture", false); print(error.localizedDescription) }
         for (name, passed) in checks { print("\(passed ? "PASS" : "FAIL") \(name)") }
         return checks.allSatisfy(\.1)
+    }
+
+    /// Layer-backed windows need a window-server capture for visual evidence.
+    /// Opt-in because CI does not hold screen recording permission.
+    private static func capture(_ window: NSWindow?, to url: URL) async {
+        guard ProcessInfo.processInfo.environment["TB_ACCOUNT_CAPTURE"] == "1",
+              let window else { return }
+        let number = window.windowNumber
+        await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = ["-x", "-o", "-l", String(number), url.path]
+            do { try process.run(); process.waitUntilExit() }
+            catch { print("Account screenshot unavailable: \(error.localizedDescription)") }
+        }.value
     }
 }
