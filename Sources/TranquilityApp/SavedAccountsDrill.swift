@@ -27,7 +27,8 @@ enum SavedAccountsDrill {
         window.contentView = content
         defer { window.orderOut(nil) }
         do {
-            let account = SavedAccount(label: "Work", configDirectory: support.appendingPathComponent("profile").path)
+            let account = SavedAccount(label: "Work", configDirectory: support.appendingPathComponent("profile").path,
+                                       directory: support.appendingPathComponent("work-project").path)
             try SavedAccountStore.shared.save(account)
             let updated = StatusHUD.agentTiles()
             grid.update(agents: updated, selected: account.id)
@@ -105,6 +106,12 @@ enum SavedAccountsDrill {
             check("Settings account control is visible", !hud.manageAccountsButton.isHidden
                   && hud.manageAccountsButton.window?.isVisible == true
                   && hud.manageAccountsButton.frame.height > 0)
+            check("saved account keeps its native command fixed", hud.launchRow.isHidden)
+            check("saved account shows its own stored directory", hud.directoryRow.input.stringValue == account.directory)
+            hud.showAgentFields(for: ClaudeCodeAdapter().id)
+            check("main account retains its editable command", !hud.launchRow.isHidden
+                  && hud.launchRow.input.stringValue == AgentDefaults.load(for: ClaudeCodeAdapter().id))
+            hud.showAgentFields(for: account.id)
             if let view = hud.panel?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                 view.cacheDisplay(in: view.bounds, to: bitmap)
                 try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("account-settings.png"))
