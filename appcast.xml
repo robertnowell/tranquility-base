@@ -6,6 +6,14 @@
     <description>Updates for Tranquility Base.</description>
     <language>en</language>
     <item>
+      <title>Version 0.3.1543</title>
+      <sparkle:version>1543</sparkle:version>
+      <sparkle:shortVersionString>0.3.1543</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Thu, 17 Dec 2026 18:06:27 +0000</pubDate>
+      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1543-9d58ebcfd/TranquilityBase-0.3.1543.dmg" type="application/octet-stream" length="49321748" sparkle:edSignature="ZPn20kkFPPSuNaAj1+JQkZDODQr10cSelZZRcZLgbjgwr0yMr0UItyq133cQEmv9ChVk7WJlBKOrafPyjqR7BA==" />
+    </item>
+    <item>
       <title>Version 0.3.1542</title>
       <sparkle:version>1542</sparkle:version>
       <sparkle:shortVersionString>0.3.1542</sparkle:shortVersionString>
@@ -77,16 +85,8 @@
       <pubDate>Fri, 11 Dec 2026 16:59:39 +0000</pubDate>
       <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1534-fe9e74382/TranquilityBase-0.3.1534.dmg" type="application/octet-stream" length="47899919" sparkle:edSignature="0WL4dZoSAb3y7ccJ2pe+5q1vah/Xj5te4OmgxmL03P6btjIG5HWro7t5lnuVRR8g7f6n33N9Zi8t6mzKWh0QCQ==" />
     </item>
-    <item>
-      <title>Version 0.3.1533</title>
-      <sparkle:version>1533</sparkle:version>
-      <sparkle:shortVersionString>0.3.1533</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <pubDate>Thu, 10 Dec 2026 19:43:50 +0000</pubDate>
-      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1533-077fd4445/TranquilityBase-0.3.1533.dmg" type="application/octet-stream" length="47891011" sparkle:edSignature="I0x3d031uHLQ1VZ1GiV1FF0MbSARnY3gbRKgh8wt5Z2rjoqEws0BPVyjvZxC6CrPwSmO6xZ99WgV/8XCS4joAg==" />
-    </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 4kcVhdl5kabbkH9aahtlhaq4n0oUh+lOT1VqOIOiUNBjkoO9x5hNdRsnowTrFbRoFxxY+K0Kw1k270cXFBsmAg==
+edSignature: u+mjjMxw5Y6srzRffPam4Fz33O4PhG9fO6b1W1A5h2brnzsBrMRTB0b8JwnjY0BZgGU3Eu01Lq6L6G9Z4BzEAA==
 length: 6457
 -->
