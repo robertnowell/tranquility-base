@@ -64,6 +64,37 @@ enum SavedAccountsDrill {
             try AccountPresentationStore.shared.update(account.id) {
                 $0.state = .signedIn; $0.email = "work@example.test"; $0.organization = "work-org"
             }
+            try SessionAccountStore.shared.bind("hover-work", targetID: account.id, root: account.root)
+            try SessionAccountStore.shared.bind("hover-main", targetID: ClaudeCodeAdapter().id,
+                                                root: SavedAccountStore.defaultRoot)
+            // The default deliberately disagrees with the first row's owner.
+            AgentDefaults.defaultTarget = ClaudeCodeAdapter().id
+            let hoverRows = ["hover-work", "hover-main"].map {
+                SessionRow(id: $0, name: $0, aux: SessionRow.shortId($0), lamp: .ready,
+                           harness: ClaudeCodeAdapter().id)
+            }
+            hud.showIdle(rows: hoverRows)
+            hud.panel?.contentView?.layoutSubtreeIfNeeded()
+            let shown = hud.shownGridRowViews
+            shown.forEach { $0.setHovered(true) }
+            // Wait for the off-main metadata read, not for an authentication command.
+            for _ in 0..<100 {
+                if shown.allSatisfy({ $0.harnessMark.toolTip != nil }) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let workRow = shown.first { $0.identifier?.rawValue == "hover-work" }
+            let mainRow = shown.first { $0.identifier?.rawValue == "hover-main" }
+            check("agent icon shows its bound email despite a different default",
+                  workRow?.harnessMark.toolTip == "Claude Code\nwork@example.test")
+            check("main agent icon shows the main email",
+                  mainRow?.harnessMark.toolTip == "Claude Code\npersonal@example.test")
+            check("agent row exposes the same account email",
+                  workRow?.toolTip?.contains("work@example.test") == true)
+            check("account icon retains its visible hover geometry",
+                  workRow?.harnessMark.frame.width ?? 0 > 0
+                  && workRow?.harnessMark.alphaValue ?? 0 > 0)
+            hud.hide()
+            AgentDefaults.defaultTarget = account.id
             let pending = SavedAccount(label: "Work setup · work@example.test",
                                        configDirectory: support.appendingPathComponent("pending").path)
             try SavedAccountStore.shared.save(pending)

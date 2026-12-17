@@ -69,6 +69,27 @@ public final class AccountPresentationStore: @unchecked Sendable {
     }
     public func value(_ id: String) -> AccountPresentation { all()[id] ?? AccountPresentation() }
 
+    /// Reads only local identity observations. Call off-main, once on hover.
+    /// A conversation's owner never comes from the new-agent default or a nickname.
+    public func sessionTooltip(sessionID: String, harness: String,
+                               accounts: SavedAccountStore = .shared,
+                               bindings: SessionAccountStore = .shared) -> String {
+        let name = AgentRoster.validated.first { $0.id == harness }?.name ?? harness
+        let unavailable = name + "\nAccount email unavailable"
+        guard harness == ClaudeCodeAdapter().id,
+              let binding = bindings.binding(sessionID) else { return unavailable }
+        let account = accounts.account(binding.targetID)
+        if binding.targetID == ClaudeCodeAdapter().id {
+            guard binding.configDirectory == SavedAccountStore.defaultRoot.path else { return unavailable }
+        } else {
+            guard let account, account.root.path == binding.configDirectory else { return unavailable }
+        }
+        let observation = value(binding.targetID)
+        guard let email = observation.email ?? account?.email, !email.isEmpty else { return unavailable }
+        let status = observation.state == .signedIn ? "" : "\n" + observation.status
+        return name + "\n" + email + status
+    }
+
     public func update(_ id: String, _ mutate: (inout AccountPresentation) -> Void) throws {
         lock.lock(); defer { lock.unlock() }
         let descriptor = try SavedAccountStore.acquireWriteLock(fileURL)

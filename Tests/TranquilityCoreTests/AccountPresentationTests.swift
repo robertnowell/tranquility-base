@@ -76,4 +76,32 @@ final class AccountPresentationTests: XCTestCase {
         XCTAssertThrowsError(try store.update("account") { $0.hidden = true })
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
+
+    func testSessionTooltipUsesBoundAccountAndKeepsRemovedOwnersVisible() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let accounts = SavedAccountStore(fileURL: root.appendingPathComponent("accounts.json"))
+        let bindings = SessionAccountStore(fileURL: root.appendingPathComponent("bindings.json"))
+        let presentations = AccountPresentationStore(fileURL: root.appendingPathComponent("presentation.json"))
+        let account = SavedAccount(label: "Nickname · wrong@example.test",
+                                   configDirectory: root.appendingPathComponent("profile").path)
+        try accounts.save(account)
+        try bindings.bind("work", targetID: account.id, root: account.root)
+        try bindings.bind("personal", targetID: "claude-code", root: SavedAccountStore.defaultRoot)
+        try presentations.update("claude-code") { $0.state = .signedIn; $0.email = "personal@example.test" }
+        try presentations.update(account.id) {
+            $0.state = .signedIn; $0.email = "work@example.test"; $0.hidden = true
+        }
+        func tooltip(_ id: String, harness: String = "claude-code") -> String {
+            presentations.sessionTooltip(sessionID: id, harness: harness, accounts: accounts, bindings: bindings)
+        }
+        XCTAssertEqual(tooltip("work"), "Claude Code\nwork@example.test")
+        XCTAssertEqual(tooltip("personal"), "Claude Code\npersonal@example.test")
+        XCTAssertEqual(tooltip("unknown"), "Claude Code\nAccount email unavailable")
+        XCTAssertEqual(tooltip("work", harness: "codex"), "Codex\nAccount email unavailable")
+        try presentations.update(account.id) { $0.state = .signedOut }
+        XCTAssertEqual(tooltip("work"), "Claude Code\nwork@example.test\nNot signed in")
+        try bindings.bind("wrong-root", targetID: account.id, root: root.appendingPathComponent("other"))
+        XCTAssertEqual(tooltip("wrong-root"), "Claude Code\nAccount email unavailable")
+    }
 }
