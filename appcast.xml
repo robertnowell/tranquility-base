@@ -6,6 +6,14 @@
     <description>Updates for Tranquility Base.</description>
     <language>en</language>
     <item>
+      <title>Version 0.3.1541</title>
+      <sparkle:version>1541</sparkle:version>
+      <sparkle:shortVersionString>0.3.1541</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Thu, 17 Dec 2026 17:28:30 +0000</pubDate>
+      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1541-ef1352915/TranquilityBase-0.3.1541.dmg" type="application/octet-stream" length="49286227" sparkle:edSignature="JtM9CueS++yd+xchDYuzr7EUbxNFC0k1ROlPVNvpHMLFuyDsavNz0Ke6KTr5/F6Rlo/7XyVkMzLh1rEfRC53Bg==" />
+    </item>
+    <item>
       <title>Version 0.3.1540</title>
       <sparkle:version>1540</sparkle:version>
       <sparkle:shortVersionString>0.3.1540</sparkle:shortVersionString>
@@ -77,16 +85,8 @@
       <pubDate>Thu, 10 Dec 2026 19:23:13 +0000</pubDate>
       <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1532-ad41d0b53/TranquilityBase-0.3.1532.dmg" type="application/octet-stream" length="47886508" sparkle:edSignature="HYRnDiizskVKZsI4pZ3T+b8chXrOXXtgNdCOTaT+kMguHFqMz3hOAeSfwkmCF+dJyPTyJ7hAGCILjxfPKRD2Bw==" />
     </item>
-    <item>
-      <title>Version 0.3.1531</title>
-      <sparkle:version>1531</sparkle:version>
-      <sparkle:shortVersionString>0.3.1531</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <pubDate>Thu, 10 Dec 2026 15:57:55 +0000</pubDate>
-      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1531-73cbaf7dd/TranquilityBase-0.3.1531.dmg" type="application/octet-stream" length="47823027" sparkle:edSignature="DDfFRuVfrMoFD8hO6G5eQqoHBjA7bV9MS3BgrngkOST54nHVcAEdGfDuN+mIDAwdHdO2q/2ZX0l1d+et6PpdBA==" />
-    </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 6dHT58TVf3XaF1kGDH/O/L4fqD/3MCV7zG37lbON0Dmox8chiH7cXrxFI9qIcDFdSgP/yujPsCbBWpyClLEcBA==
+edSignature: 4nk/RzG1u5zhc6bePtbciTzfvoKqxlGnOXciDsqUHcjCAqjnkEsBI3P1SU14tANbyJe1hq6qeVK05E7cs4LSCw==
 length: 6457
 -->
