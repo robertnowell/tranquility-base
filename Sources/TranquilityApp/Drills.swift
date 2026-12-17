@@ -426,16 +426,17 @@ extension StatusHUD {
     /// on the list's filter), and a keyboard the pane forgets to give back.
     func launchSettingsDrill() {
         showSettings(voices: [], roster: [], note: "drill")
-        // A terminal harness has a launch command and a directory; a provider
-        // (OpenCode over the protocol) has only the directory. The drill asks
-        // for what the default agent actually has, whichever kind it is.
-        let isHarness = KnownHarnesses.all.contains { $0.id == AgentDefaults.defaultHarness }
-        let shown = launchRow?.isHidden == !isHarness && directoryRow?.isHidden == false
+        // Saved accounts have a fixed native command and an account-specific
+        // directory. Only a legacy terminal launcher exposes an editable command.
+        let target = AgentDefaults.defaultTarget
+        let hasCommand = KnownHarnesses.all.contains { $0.id == SavedAccountStore.shared.backend(target) }
+            && SavedAccountStore.shared.account(target) == nil
+        let shown = launchRow?.isHidden == !hasCommand && directoryRow?.isHidden == false
         let tookKeyboard = panel?.acceptsKey == true
         // What the fields SHOW is the stored value, not the resolved one — a
         // directory that has gone missing must be visible as itself.
-        let showsStored = (!isHarness || launchRow?.input.stringValue == AgentDefaults.load())
-            && directoryRow?.input.stringValue == AgentDefaults.directoryAsTyped()
+        let showsStored = (!hasCommand || launchRow?.input.stringValue == AgentDefaults.load(for: target))
+            && directoryRow?.input.stringValue == AgentDefaults.directoryAsTyped(for: target)
         // The tabs, which is what this pane was supposed to have all along.
         let tabsShown = settingsTabs?.isHidden == false
         showSettingsTab(.voices)
