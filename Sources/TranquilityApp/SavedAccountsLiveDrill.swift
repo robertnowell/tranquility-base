@@ -103,7 +103,6 @@ enum SavedAccountsLiveDrill {
             }
             try await send(sourceID, text: "Reply exactly TB_APP_SOURCE. Do not use tools.")
             var previous = sourceID
-            var secondID: String?
             for destination in [target, ClaudeCodeAdapter().id] {
                 let known = Set(try LaunchRecoveryStore.shared.records().map(\.id))
                 delegate.hud.onContinueWork?(previous, "Acceptance source", destination)
@@ -128,7 +127,6 @@ enum SavedAccountsLiveDrill {
                     try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("handoff-\(destination).png"))
                 }
                 try await send(id, text: "ACCEPTANCE ONLY: Reply exactly TB_APP_HANDOFF. Do not use tools or read other files.", expectsPointer: previous)
-                if destination == target { secondID = id }
                 previous = id
             }
             // Refuse an identity mismatch before any destination process exists.
@@ -136,7 +134,9 @@ enum SavedAccountsLiveDrill {
             mismatched.email = "wrong-identity@acceptance.invalid"
             try SavedAccountStore.shared.save(mismatched)
             let known = Set(try LaunchRecoveryStore.shared.records().map(\.id))
-            delegate.hud.onContinueWork?(secondID!, "Acceptance recovery", target)
+            // Keep this cross-account: continuing within one account now uses
+            // a native fork, which correctly has no pasted pointer fragment.
+            delegate.hud.onContinueWork?(previous, "Acceptance recovery", target)
             var unresolved: LaunchRecoveryRecord?
             try await wait {
                 unresolved = try LaunchRecoveryStore.shared.records().first {
@@ -147,7 +147,7 @@ enum SavedAccountsLiveDrill {
             guard let unresolved, let coordinator = delegate.coordinator else { throw Failure(message: "Missing recovery receipt") }
             _ = try await coordinator.submitTypedReply(text: "KEEP_THIS_FAILED_LAUNCH_INSTRUCTION", to: unresolved.id)
             try require(unresolved.paneID == nil, "identity mismatch refuses process creation")
-            try require(AttachmentStore.persistent().staged(for: unresolved.id).contains { $0.contains(secondID!) }, "failed launch preserves its source pointer on disk")
+            try require(AttachmentStore.persistent().staged(for: unresolved.id).contains { $0.contains(previous) }, "failed launch preserves its source pointer on disk")
             try require(try LaunchRecoveryStore.shared.records().first { $0.id == unresolved.id }?.instruction == "KEEP_THIS_FAILED_LAUNCH_INSTRUCTION", "failed launch preserves its typed instruction on disk")
             let successful = try LaunchRecoveryStore.shared.records().filter { $0.sessionID != nil }
             try require(successful.allSatisfy { $0.state == "bound" }, "later launches preserve completed handoff receipts")
