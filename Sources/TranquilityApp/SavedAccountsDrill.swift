@@ -72,9 +72,10 @@ enum SavedAccountsDrill {
                 SessionRow(id: $0, name: $0, aux: SessionRow.shortId($0), lamp: .ready,
                            harness: ClaudeCodeAdapter().id)
             }
-            hud.showIdle(rows: hoverRows)
-            hud.panel?.contentView?.layoutSubtreeIfNeeded()
-            let shown = hud.shownGridRowViews
+            let hoverHUD = StatusHUD()
+            hoverHUD.showIdle(rows: hoverRows)
+            hoverHUD.panel?.contentView?.layoutSubtreeIfNeeded()
+            let shown = hoverHUD.shownGridRowViews
             shown.forEach { $0.setHovered(true) }
             // Wait for the off-main metadata read, not for an authentication command.
             for _ in 0..<100 {
@@ -92,7 +93,7 @@ enum SavedAccountsDrill {
             check("account icon retains its visible hover geometry",
                   workRow?.harnessMark.frame.width ?? 0 > 0
                   && workRow?.harnessMark.alphaValue ?? 0 > 0)
-            hud.hide()
+            hoverHUD.hide()
             let pending = SavedAccount(label: "Work setup · work@example.test",
                                        configDirectory: support.appendingPathComponent("pending").path)
             try SavedAccountStore.shared.save(pending)
@@ -137,6 +138,9 @@ enum SavedAccountsDrill {
                   && hud.manageAccountsButton.frame.height > 0)
             check("saved account keeps its native command fixed", hud.launchRow.isHidden)
             check("saved account shows its own stored directory", hud.directoryRow.input.stringValue == account.directory)
+            if hud.directoryRow.input.stringValue != account.directory {
+                print("Directory fixture expected \(account.directory ?? "nil"), displayed \(hud.directoryRow.input.stringValue)")
+            }
             hud.showAgentFields(for: ClaudeCodeAdapter().id)
             check("main account retains its editable command", !hud.launchRow.isHidden
                   && hud.launchRow.input.stringValue == AgentDefaults.load(for: ClaudeCodeAdapter().id))
