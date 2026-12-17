@@ -8,13 +8,24 @@ New agent chooses a saved target; Continue work with passes its existing source-
 
 - Menu bar → Saved accounts: create a profile and open native sign-in, or import an existing profile after a native status check.
 - New agent: one-click existing behavior with one account; account menu when additional accounts are saved.
-- Settings: one tile per account; selecting a tile sets the default target.
+- Settings: account tiles include the observed address and sign-in state. Manage accounts opens the same account window as the menu bar.
+- Accounts: add, import, sign in again, rename, choose a default, or remove an entry from account choices. Removed entries offer Restore account.
 - Continue work with: same saved account entries, including the source account.
 - `tbase accounts list`, `tbase accounts import NAME PROFILE_DIRECTORY`.
 - `tbase new --account=TARGET_ID [DIRECTORY]`.
 - `tbase://new?account=TARGET_ID` uses the same resolution as the app button.
 
 Saved subscription entries use the standard executable and launch flags. Arbitrary custom shell commands remain under the original launcher; they are not parsed to infer hidden authentication changes. Account-specific MCP sign-in remains owned by that integration.
+
+## Identity and account removal
+
+`account-presentation.json` holds nonsecret identity observations, names, and removal preferences. Native status refreshes run off the main actor. The main account uses the native default environment, with `CLAUDE_CONFIG_DIR` absent. Explicitly setting that variable to `~/.claude` selects a different native credential namespace and is not equivalent to leaving it unset.
+
+An unfinished setup has no verified email. Its nickname does not establish its identity. The interface states that it is not signed in. After sign-in, the observation includes the actual email and organization. Matching email and organization identify duplicate login entries for review. The same email in different organizations remains separate. Import refuses an already observed visible identity. A duplicate completed through a separate sign-in appears with a warning and a removal action.
+
+Remove from choices is reversible. It does not sign out the external CLI, delete its files, erase conversation bindings, or redirect old sessions. Discovery still includes removed profiles so existing conversations keep their original owner and history. Removing the default selects an available replacement for new agents. The confirmation states these effects before mutation.
+
+The native account-management drill checks visible addresses, pending sign-in, account-specific actions, removal, restoration, and the Settings entry point. It uses isolated fixture profiles and does not authenticate a real account.
 
 ## Storage and failure behavior
 

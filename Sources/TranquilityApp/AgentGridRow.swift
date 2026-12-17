@@ -19,14 +19,10 @@ import TranquilityCore
 /// in to something TB cannot then use is worse than no tile.
 final class AgentGridRow: NSView {
 
-    /// **Four across, so today's four agents are one row.**
-    ///
-    /// Three columns wrapped the fourth onto a second row and doubled the
-    /// grid's height, which pushed LAUNCH and DIRECTORY off the bottom of the
-    /// panel. Robert, with the screenshot: *"the UI is getting cut off at the
-    /// bottom."*
+    /// Four compact backend tiles, or two wider columns for account addresses.
     static let columns = 4
-    static let tileHeight: CGFloat = 64
+    static let tileHeight: CGFloat = 86
+    var columnCount: Int { agents.contains { $0.name.contains(" · ") } ? 2 : Self.columns }
     static let markSize: CGFloat = 26
 
     private let gridWidth: CGFloat
@@ -56,8 +52,8 @@ final class AgentGridRow: NSView {
         for view in subviews { view.removeFromSuperview() }
         tiles.removeAll()
         let width = gridWidth
-        let rows = max(1, Int(ceil(Double(agents.count) / Double(Self.columns))))
-        let tileWidth = width / CGFloat(Self.columns)
+        let rows = max(1, Int(ceil(Double(agents.count) / Double(columnCount))))
+        let tileWidth = width / CGFloat(columnCount)
 
         for (index, agent) in agents.enumerated() {
             let button = NSButton(title: "", target: self, action: #selector(tapped(_:)))
@@ -78,8 +74,8 @@ final class AgentGridRow: NSView {
             addSubview(button)
             tiles[agent.id] = button
 
-            let column = CGFloat(index % Self.columns)
-            let row = CGFloat(index / Self.columns)
+            let column = CGFloat(index % columnCount)
+            let row = CGFloat(index / columnCount)
             NSLayoutConstraint.activate([
                 button.widthAnchor.constraint(equalToConstant: tileWidth),
                 button.heightAnchor.constraint(equalToConstant: Self.tileHeight),
@@ -108,6 +104,7 @@ final class AgentGridRow: NSView {
 
     func update(agents: [AgentRoster.Agent], selected: String) {
         let changed = self.agents.map(\.id) != agents.map(\.id)
+            || self.agents.map(\.name) != agents.map(\.name)
         self.agents = agents
         self.selected = selected
         if changed { rebuildTiles() } else { paint() }
@@ -138,9 +135,18 @@ final class AgentGridRow: NSView {
             // self-test (`everyMarkComposed`) exists specifically to catch.
             // `line(_:)` is "the one place a glyph meets a word in this app",
             // and this row shipped red for ignoring it.
-            button.attributedTitle = ChromeType.line(
-                "\(agent.name.uppercased())\(mark)",
-                font: StateLegend.Face.chrome(9), color: ink, tracking: 1.1)
+            let accountTile = agent.name.hasPrefix("Claude · ")
+            let title = accountTile ? agent.name.replacingOccurrences(of: "Claude · ", with: "Claude\n") : agent.name.uppercased()
+            let text = NSMutableAttributedString(attributedString: ChromeType.line(
+                title + mark, font: StateLegend.Face.chrome(accountTile ? 10 : 9),
+                color: ink, tracking: accountTile ? 0 : 1.1))
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineBreakMode = .byWordWrapping
+            text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+            button.attributedTitle = text
+            button.cell?.wraps = true
+            button.cell?.lineBreakMode = .byWordWrapping
             // An agent that is not set up reads back, so the eye lands on the
             // ones that are. It is still legible and still tappable: being
             // signed out is an ordinary state, not a disabled control.
@@ -152,6 +158,10 @@ final class AgentGridRow: NSView {
     @objc private func tapped(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue,
               let agent = agents.first(where: { $0.id == id }) else { return }
+        if AccountPresentationStore.shared.value(id).state == .signedOut {
+            onSetUp?(id, .signIn("Sign in"))
+            return
+        }
         switch agent.standing {
         case .ready:
             selected = id
@@ -194,11 +204,32 @@ extension StatusHUD {
             })
             .filter { offerable.contains($0.id) }
         let accounts = SavedAccountStore.shared.all()
-        guard !accounts.isEmpty, let original = base.first(where: { $0.id == ClaudeCodeAdapter().id }) else { return base }
+        let observations = AccountPresentationStore.shared.all()
         return base.flatMap { agent -> [AgentRoster.Agent] in
-            guard agent.id == original.id else { return [agent] }
-            return [AgentRoster.Agent(id: agent.id, name: "Claude · Main", glyph: agent.glyph, standing: agent.standing)]
-                + accounts.map { AgentRoster.Agent(id: $0.id, name: "Claude · " + $0.label, glyph: agent.glyph, standing: agent.standing) }
+            guard agent.id == ClaudeCodeAdapter().id else { return [agent] }
+            let targets = [(agent.id, "Main")] + accounts.map { ($0.id, $0.label) }
+            return targets.compactMap { id, label in
+                let observation = observations[id] ?? AccountPresentation()
+                guard !observation.hidden else { return nil }
+                let name = accounts.isEmpty && observation.state == .unchecked
+                    ? agent.name : observation.menuName(label: label)
+                let standing: AgentRoster.Standing
+                if agent.standing.isReady && observation.state == .signedOut {
+                    standing = .needsSetup(.signIn("Sign in"))
+                } else if agent.standing.isReady && observation.state == .attention {
+                    standing = .needsSetup(.signIn("Check sign-in"))
+                } else { standing = agent.standing }
+                return AgentRoster.Agent(id: id, name: name, glyph: agent.glyph, standing: standing)
+            }
+        }
+    }
+
+    func refreshAccountChoices() {
+        agentGrid?.update(agents: Self.agentTiles(), selected: AgentDefaults.defaultTarget)
+        if case .settings = state, let panel {
+            panel.contentView?.layoutSubtreeIfNeeded()
+            resizeToFit(panel)
+            position(panel)
         }
     }
 }

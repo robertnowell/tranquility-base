@@ -68,7 +68,13 @@ enum SavedAccountsLiveDrill {
 
             func send(_ session: String, text: String, expectsPointer: String? = nil) async throws {
                 guard let coordinator = delegate.coordinator else { throw Failure(message: "Missing coordinator") }
-                let reply = try await coordinator.submitTypedReply(text: text, to: session)
+                // A unique receipt cannot match text quoted from the source's
+                // transcript. Only a new destination record can prove this send.
+                let receipt = "TB_ACCOUNT_RECEIPT_" + UUID().uuidString
+                let instruction = text + " Acceptance receipt: " + receipt
+                let path = TranscriptArchive.transcriptPath(forSessionId: session)
+                let watermark = TranscriptWatcher.fileSize(atPath: path)
+                let reply = try await coordinator.submitTypedReply(text: instruction, to: session)
                 guard case .readyToSend(let utterance, let outgoing, _, let actual) = reply else {
                     throw Failure(message: "Typed reply was not prepared")
                 }
@@ -77,13 +83,26 @@ enum SavedAccountsLiveDrill {
                     try require(outgoing.contains(expectsPointer) && outgoing.contains(text), "handoff pointer and typed instruction travel together")
                 }
                 let outcome = try await coordinator.confirmAndSend(utteranceId: utterance)
-                guard case .dispatched = outcome else { throw Failure(message: "Native dispatch was not confirmed: \(outcome)") }
+                switch outcome {
+                case .dispatched, .queued: break
+                default: throw Failure(message: "Native dispatch was not accepted: \(outcome)")
+                }
+                // Queued is a valid transport result, not proof of a transcript
+                // write. Require independent fresh native evidence in both cases.
+                let witnessed = await TranscriptWatcher.waitForUserText(receipt, sessionId: session,
+                    knownPath: path, timeout: 15, pollInterval: 0.1, fromByteOffset: watermark)
+                try require(witnessed, "fresh native transcript contains this delivery's unique receipt")
+                if let expectsPointer {
+                    let pointerWitnessed = await TranscriptWatcher.waitForUserText(expectsPointer,
+                        sessionId: session, knownPath: path, timeout: 2, pollInterval: 0.1,
+                        fromByteOffset: watermark)
+                    try require(pointerWitnessed, "fresh destination transcript contains the source pointer")
+                }
                 try require(coordinator.attachments.staged(for: session).isEmpty, "confirmed delivery clears only its destination draft")
                 print("PASS native transcript confirms delivery to \(session)")
             }
             try await send(sourceID, text: "Reply exactly TB_APP_SOURCE. Do not use tools.")
             var previous = sourceID
-            var secondID: String?
             for destination in [target, ClaudeCodeAdapter().id] {
                 let known = Set(try LaunchRecoveryStore.shared.records().map(\.id))
                 delegate.hud.onContinueWork?(previous, "Acceptance source", destination)
@@ -108,7 +127,6 @@ enum SavedAccountsLiveDrill {
                     try bitmap.representation(using: .png, properties: [:])?.write(to: support.appendingPathComponent("handoff-\(destination).png"))
                 }
                 try await send(id, text: "ACCEPTANCE ONLY: Reply exactly TB_APP_HANDOFF. Do not use tools or read other files.", expectsPointer: previous)
-                if destination == target { secondID = id }
                 previous = id
             }
             // Refuse an identity mismatch before any destination process exists.
@@ -116,7 +134,9 @@ enum SavedAccountsLiveDrill {
             mismatched.email = "wrong-identity@acceptance.invalid"
             try SavedAccountStore.shared.save(mismatched)
             let known = Set(try LaunchRecoveryStore.shared.records().map(\.id))
-            delegate.hud.onContinueWork?(secondID!, "Acceptance recovery", target)
+            // Keep this cross-account: continuing within one account now uses
+            // a native fork, which correctly has no pasted pointer fragment.
+            delegate.hud.onContinueWork?(previous, "Acceptance recovery", target)
             var unresolved: LaunchRecoveryRecord?
             try await wait {
                 unresolved = try LaunchRecoveryStore.shared.records().first {
@@ -127,7 +147,7 @@ enum SavedAccountsLiveDrill {
             guard let unresolved, let coordinator = delegate.coordinator else { throw Failure(message: "Missing recovery receipt") }
             _ = try await coordinator.submitTypedReply(text: "KEEP_THIS_FAILED_LAUNCH_INSTRUCTION", to: unresolved.id)
             try require(unresolved.paneID == nil, "identity mismatch refuses process creation")
-            try require(AttachmentStore.persistent().staged(for: unresolved.id).contains { $0.contains(secondID!) }, "failed launch preserves its source pointer on disk")
+            try require(AttachmentStore.persistent().staged(for: unresolved.id).contains { $0.contains(previous) }, "failed launch preserves its source pointer on disk")
             try require(try LaunchRecoveryStore.shared.records().first { $0.id == unresolved.id }?.instruction == "KEEP_THIS_FAILED_LAUNCH_INSTRUCTION", "failed launch preserves its typed instruction on disk")
             let successful = try LaunchRecoveryStore.shared.records().filter { $0.sessionID != nil }
             try require(successful.allSatisfy { $0.state == "bound" }, "later launches preserve completed handoff receipts")

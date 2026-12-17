@@ -6,6 +6,15 @@ extension AppDelegate {
         hud.onNewSession = { [weak self] in self?.newSession() }
         hud.onNewAccountSession = { [weak self] id in self?.newSession(targetID: id) }
         hud.onManageAccounts = { [weak self] in self?.manageSavedAccounts() }
+        hud.onAccountSignIn = { [weak self] id in self?.signInSavedAccount(id) }
+        hud.onRefreshAccounts = { [weak self] in self?.refreshAccountIdentities() }
+        if accountActivationObserver == nil {
+            accountActivationObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.refreshAccountIdentities() }
+                }
+        }
+        refreshAccountIdentities()
         hud.onRecoverLaunches = { [weak self] in self?.recoverSavedLaunches() }
         hud.onContinueWork = { [weak self] id, name, harness in
             self?.continueWork(from: id, name: name, to: harness)
@@ -22,41 +31,116 @@ extension AppDelegate {
     }
 
     @objc func manageSavedAccounts() {
-        let alert = NSAlert()
-        alert.messageText = "Saved accounts"
-        alert.informativeText = "Each account keeps its own sign-in. Both use your existing projects and knowledge base."
-        alert.addButton(withTitle: "Add account…")
-        alert.addButton(withTitle: "Import profile…")
-        let existing = SavedAccountStore.shared.all()
-        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
-        if !existing.isEmpty {
-            picker.addItems(withTitles: existing.map { $0.label + ($0.email.map { " · " + $0 } ?? "") })
-            alert.accessoryView = picker
-            alert.addButton(withTitle: "Reconnect selected…")
+        if accountsWindow == nil {
+            let window = AccountsWindow()
+            window.onAction = { [weak self] action, id in self?.accountAction(action, id: id) }
+            window.onRefresh = { [weak self] in self?.refreshAccountIdentities() }
+            accountsWindow = window
         }
-        alert.addButton(withTitle: "Done")
-        let response = alert.runModal()
-        if !existing.isEmpty, response == .alertThirdButtonReturn {
-            let selected = existing[picker.indexOfSelectedItem]
-            // Reconnect retains the pinned identity. A different login needs its own entry.
-            openShell(selected.scopedCommand(selected.signInCommand), in: AgentDefaults.directory(for: selected.id))
-            return
+        accountsWindow?.reload()
+        accountsWindow?.present()
+    }
+
+    func refreshAccountIdentities() {
+        guard !accountRefreshInProgress else { return }
+        accountRefreshInProgress = true
+        Task.detached(priority: .utility) { [weak self] in
+            AccountPresentationStore.shared.refresh()
+            await MainActor.run {
+                guard let self else { return }
+                self.accountRefreshInProgress = false
+                self.accountsWindow?.reload()
+                self.hud.refreshAccountChoices()
+            }
         }
-        guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+    }
+
+    func signInSavedAccount(_ id: String) {
+        if let account = SavedAccountStore.shared.account(id) {
+            openShell(account.scopedCommand(account.signInCommand), in: AgentDefaults.directory(for: id))
+        } else if id == ClaudeCodeAdapter().id {
+            let removed = (["CLAUDE_CONFIG_DIR"] + SavedAccount.authenticationOverrides)
+                .map { "-u \($0)" }.joined(separator: " ")
+            let address = AccountPresentationStore.shared.value(id).email
+                .map { " --email \(SessionLauncher.shellQuoted($0))" } ?? ""
+            openShell("env \(removed) claude auth login --claudeai" + address,
+                      in: AgentDefaults.directory(for: id))
+        }
+    }
+
+    func accountAction(_ action: String, id: String) {
+        switch action {
+        case "add": addSavedAccount(importing: false)
+        case "import": addSavedAccount(importing: true)
+        case "refresh": refreshAccountIdentities()
+        case "signin": signInSavedAccount(id)
+        case "default":
+            AgentDefaults.defaultTarget = id
+            accountChoicesChanged()
+        case "rename":
+            let alert = NSAlert()
+            alert.messageText = "Rename account"
+            alert.informativeText = "The verified email stays visible beside this name."
+            let input = NSTextField(string: AccountPresentationStore.shared.value(id).nickname
+                ?? SavedAccountStore.shared.account(id)?.label ?? "Main")
+            input.frame = NSRect(x: 0, y: 0, width: 320, height: 26)
+            alert.accessoryView = input
+            alert.addButton(withTitle: "Save"); alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let name = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            updateAccountPreference(id) { $0.nickname = name.isEmpty ? nil : name }
+        case "remove":
+            let label = SavedAccountStore.shared.account(id)?.label ?? "Main"
+            let name = AccountPresentationStore.shared.value(id).displayName(label: label)
+            let alert = NSAlert()
+            alert.messageText = "Remove \(name) from account choices?"
+            alert.informativeText = "Existing conversations keep their account and history. This does not sign out the CLI. You can restore this entry here."
+            alert.addButton(withTitle: "Remove from choices"); alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            updateAccountPreference(id) { $0.hidden = true }
+        case "restore": updateAccountPreference(id) { $0.hidden = false }
+        default: break
+        }
+    }
+
+    private func updateAccountPreference(_ id: String, change: @escaping @Sendable (inout AccountPresentation) -> Void) {
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try AccountPresentationStore.shared.update(id, change)
+                await MainActor.run { self?.accountChoicesChanged() }
+            } catch { await MainActor.run { self?.hud.showResult(error.localizedDescription) } }
+        }
+    }
+
+    private func accountChoicesChanged() {
+        let choices = StatusHUD.agentTiles()
+        if !choices.contains(where: { $0.id == AgentDefaults.defaultTarget }) {
+            AgentDefaults.defaultTarget = choices.first(where: {
+                $0.standing.isReady && (SavedAccountStore.shared.backend($0.id) != ClaudeCodeAdapter().id
+                    || AccountPresentationStore.shared.value($0.id).state == .signedIn)
+            })?.id ?? CodexAdapter().id
+        }
+        accountsWindow?.reload()
+        hud.refreshAccountChoices()
+        hud.onDefaultHarnessChanged?()
+    }
+
+    private func addSavedAccount(importing: Bool) {
         let name = NSAlert()
-        name.messageText = "Name this account"
-        name.informativeText = "This name appears in New agent and Continue work with."
+        name.messageText = importing ? "Import account" : "Add account"
+        name.informativeText = "Give this account a name. Its email appears after sign-in."
         let input = NSTextField(string: "")
         input.placeholderString = "Work or Personal"
-        input.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
+        input.frame = NSRect(x: 0, y: 0, width: 320, height: 26)
         name.accessoryView = input
-        name.addButton(withTitle: "Continue"); name.addButton(withTitle: "Cancel")
+        name.addButton(withTitle: importing ? "Choose profile…" : "Continue to sign-in")
+        name.addButton(withTitle: "Cancel")
         guard name.runModal() == .alertFirstButtonReturn else { return }
-        let label = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !label.isEmpty else { hud.showResult("Enter an account name."); return }
+        let typed = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = typed.isEmpty ? "New account" : typed
         let id = UUID().uuidString.lowercased()
         let root: URL
-        if response == .alertSecondButtonReturn {
+        if importing {
             let picker = NSOpenPanel()
             picker.message = "Choose the existing account’s configuration folder."
             picker.canChooseFiles = false; picker.canChooseDirectories = true
@@ -66,13 +150,18 @@ extension AppDelegate {
         } else {
             root = QueueStore.supportDirectory.appendingPathComponent("agent-profiles").appendingPathComponent(id)
         }
-        let importing = response == .alertSecondButtonReturn
         let account = SavedAccount(id: id, label: label, configDirectory: root.path)
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 var account = account
                 if importing {
                     let identity = try SavedAccountIdentity.read(account: account)
+                    var observed = AccountPresentation()
+                    observed.state = .signedIn; observed.email = identity.email; observed.organization = identity.organization
+                    if let existing = AccountPresentationStore.shared.all().first(where: { observed.matches($0.value) && !$0.value.hidden }) {
+                        let label = SavedAccountStore.shared.account(existing.key)?.label ?? "Main"
+                        throw AccountConfigurationError.invalid("That login is already saved as \(label). Use its existing entry.")
+                    }
                     account.email = identity.email; account.organization = identity.organization
                 } else {
                     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
@@ -81,19 +170,13 @@ extension AppDelegate {
                 try SavedAccountStore.shared.save(account)
                 try account.installIntegration()
                 ClaudeAgentsCLI.invalidate()
-                let saved = account
                 await MainActor.run {
                     guard let self else { return }
-                    if importing {
-                        self.hud.showResult("Saved \(saved.label). Choose it from New agent or Continue work with.")
-                    } else {
-                        self.openShell(saved.scopedCommand(saved.signInCommand), in: AgentDefaults.directory(for: saved.id))
-                        self.hud.showResult("Finish signing into \(saved.label) in the opened terminal. Then choose it from New agent.")
-                    }
+                    self.accountsWindow?.reload()
+                    self.refreshAccountIdentities()
+                    if !importing { self.signInSavedAccount(id) }
                 }
-            } catch {
-                await MainActor.run { self?.hud.showResult(error.localizedDescription) }
-            }
+            } catch { await MainActor.run { self?.hud.showResult(error.localizedDescription) } }
         }
     }
 

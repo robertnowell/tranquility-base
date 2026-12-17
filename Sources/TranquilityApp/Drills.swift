@@ -1445,6 +1445,7 @@ extension StatusHUD {
             ? grid.frame.height > AgentGridRow.tileHeight
             : grid.frame.height >= AgentGridRow.tileHeight
         let expectedTargets = offerable.union(SavedAccountStore.shared.all().map(\.id))
+            .subtracting(AccountPresentationStore.shared.all().filter { $0.value.hidden }.map(\.key))
         let allTargetsOffered = Set(tiles.map(\.id)) == expectedTargets && tiles.count == expectedTargets.count
         let readyAgent = AgentRoster.Agent(id: "codex", name: "Codex", glyph: "◇", standing: .ready)
         let readyGrid = AgentGridRow(width: 320, agents: [readyAgent], selected: readyAgent.id)
@@ -1535,7 +1536,7 @@ extension StatusHUD {
             && decided <= screenHeight
         // And the grid must not be taller than the rows it says it has.
         let claimed = onScreen.map {
-            CGFloat(($0.subviews.count + AgentGridRow.columns - 1) / AgentGridRow.columns)
+            CGFloat(($0.subviews.count + $0.columnCount - 1) / $0.columnCount)
                 * AgentGridRow.tileHeight
         } ?? 0
         let gridIsTheHeightItClaims = onScreen.map {

@@ -225,6 +225,7 @@ final class StatusHUD: NSObject {
     /// it; that view stays declared while the self-tests that name it are
     /// migrated, and is never added to the stack.
     var agentGrid: AgentGridRow!
+    var manageAccountsButton: NSButton!
     var launchRow: SettingRowView!
     var directoryRow: SettingRowView!
     /// Which harness the Agents tab is currently showing fields for — pane-
@@ -1440,7 +1441,14 @@ final class StatusHUD: NSObject {
                       tab: SettingsTab = .agents) {
         guard transition(to: .settings, because: "settings opened") else { return }
         currentTarget = nil
-        face = Face(title: "Voices", body: note, voices: voices, roster: roster)
+        let title: String
+        switch tab {
+        case .agents: title = "Agents"
+        case .voices: title = "Voices"
+        case .recent: title = "Recent audio"
+        case .setup: title = "Setup"
+        }
+        face = Face(title: title, body: note, voices: voices, roster: roster)
         face.settingsTab = tab
         render()
     }
@@ -2692,6 +2700,7 @@ final class StatusHUD: NSObject {
         settingsTabs?.isHidden = true
         harnessPicker?.isHidden = true
         agentGrid?.isHidden = true
+        manageAccountsButton?.isHidden = true
         launchRow?.isHidden = true; directoryRow?.isHidden = true
         // Key status is a widget like any other, and the baseline owns it: any
         // state that is not the list face gives the keyboard back. Written here
@@ -2837,6 +2846,8 @@ final class StatusHUD: NSObject {
                 // permanently hidden, and the picker was dutifully un-hidden
                 // while no longer being in the stack at all.
                 agentGrid.isHidden = false
+                manageAccountsButton.isHidden = false
+                onRefreshAccounts?()
                 launchRow.isHidden = false; directoryRow.isHidden = false
                 // Fresh each time the tab opens, to whatever's currently
                 // default — a picker left pointed at Codex from a previous
@@ -3612,6 +3623,8 @@ final class StatusHUD: NSObject {
     /// start can carry the fragment.
     var onNewAccountSession: ((String) -> Void)?
     var onManageAccounts: (() -> Void)?
+    var onAccountSignIn: ((String) -> Void)?
+    var onRefreshAccounts: (() -> Void)?
     var onRecoverLaunches: (() -> Void)?
     var handoffDestinations: () -> [AgentHandoff.Destination] = {
         AgentHandoff.destinations(ready: StatusHUD.agentTiles())
@@ -3775,7 +3788,7 @@ final class StatusHUD: NSObject {
     @objc private func newAccountSessionPicked(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? String { onNewAccountSession?(id) }
     }
-    @objc private func manageAccountsPicked() { onManageAccounts?() }
+    @objc func manageAccountsPicked() { onManageAccounts?() }
     @objc private func recoverLaunchesPicked() { onRecoverLaunches?() }
 
     /// The roster pane's rows: roster members first, in assignment order, then
