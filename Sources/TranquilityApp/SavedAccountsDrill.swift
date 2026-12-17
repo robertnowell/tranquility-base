@@ -67,8 +67,7 @@ enum SavedAccountsDrill {
             try SessionAccountStore.shared.bind("hover-work", targetID: account.id, root: account.root)
             try SessionAccountStore.shared.bind("hover-main", targetID: ClaudeCodeAdapter().id,
                                                 root: SavedAccountStore.defaultRoot)
-            // The default deliberately disagrees with the first row's owner.
-            AgentDefaults.defaultTarget = ClaudeCodeAdapter().id
+            // The saved account is the default, but the second row belongs to Main.
             let hoverRows = ["hover-work", "hover-main"].map {
                 SessionRow(id: $0, name: $0, aux: SessionRow.shortId($0), lamp: .ready,
                            harness: ClaudeCodeAdapter().id)
@@ -84,9 +83,9 @@ enum SavedAccountsDrill {
             }
             let workRow = shown.first { $0.identifier?.rawValue == "hover-work" }
             let mainRow = shown.first { $0.identifier?.rawValue == "hover-main" }
-            check("agent icon shows its bound email despite a different default",
+            check("agent icon shows its bound saved email",
                   workRow?.harnessMark.toolTip == "Claude Code\nwork@example.test")
-            check("main agent icon shows the main email",
+            check("main agent icon shows its email despite a different default",
                   mainRow?.harnessMark.toolTip == "Claude Code\npersonal@example.test")
             check("agent row exposes the same account email",
                   workRow?.toolTip?.contains("work@example.test") == true)
@@ -94,7 +93,6 @@ enum SavedAccountsDrill {
                   workRow?.harnessMark.frame.width ?? 0 > 0
                   && workRow?.harnessMark.alphaValue ?? 0 > 0)
             hud.hide()
-            AgentDefaults.defaultTarget = account.id
             let pending = SavedAccount(label: "Work setup · work@example.test",
                                        configDirectory: support.appendingPathComponent("pending").path)
             try SavedAccountStore.shared.save(pending)
