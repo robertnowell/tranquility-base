@@ -82,6 +82,9 @@ final class GridRowView: NSControl, NSTextFieldDelegate {
         // truncate, so until 18 Aug the end of an error or a stall lived only
         // in the log: "there's no way to see the full message."
         toolTip = SessionRow.hoverText(for: item)
+        rowHoverText = toolTip
+        sessionID = item.id
+        sessionHarness = item.harness
 
         let ready = item.lamp == .ready
 
@@ -306,6 +309,26 @@ final class GridRowView: NSControl, NSTextFieldDelegate {
     private var callsignLabel: NSTextField!
     /// The harness mark, resting invisible in the id's slot.
     let harnessMark = NSImageView()
+    private var sessionID = ""
+    private var sessionHarness: String?
+    private var rowHoverText: String?
+    private var accountHoverTask: Task<Void, Never>?
+
+    /// Resolve from this conversation's saved owner without blocking pointer events.
+    private func refreshAccountHover() {
+        guard accountHoverTask == nil, let harness = sessionHarness else { return }
+        let id = sessionID
+        accountHoverTask = Task { [weak self] in
+            let text = await Task.detached {
+                AccountPresentationStore.shared.sessionTooltip(sessionID: id, harness: harness)
+            }.value
+            guard let self else { return }
+            self.harnessMark.toolTip = text
+            self.harnessMark.setAccessibilityLabel(text)
+            self.toolTip = [self.rowHoverText, text].compactMap { $0 }.joined(separator: "\n")
+            self.accountHoverTask = nil
+        }
+    }
     /// True when the column holds the session id, which rests hidden.
     private(set) var idOnHover = false
     /// Active only while hovered: keeps the name clear of the id.
@@ -352,6 +375,7 @@ final class GridRowView: NSControl, NSTextFieldDelegate {
 
     func setHovered(_ on: Bool) {
         isHovered = on
+        if on { refreshAccountHover() }
         let color = on ? StateLegend.hovered(restingName) : restingName
         nameLabel.textColor = color
         Self.paintName(nameLabel, color: color)

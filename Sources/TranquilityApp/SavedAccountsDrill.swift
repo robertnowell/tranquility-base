@@ -64,6 +64,36 @@ enum SavedAccountsDrill {
             try AccountPresentationStore.shared.update(account.id) {
                 $0.state = .signedIn; $0.email = "work@example.test"; $0.organization = "work-org"
             }
+            try SessionAccountStore.shared.bind("hover-work", targetID: account.id, root: account.root)
+            try SessionAccountStore.shared.bind("hover-main", targetID: ClaudeCodeAdapter().id,
+                                                root: SavedAccountStore.defaultRoot)
+            // The saved account is the default, but the second row belongs to Main.
+            let hoverRows = ["hover-work", "hover-main"].map {
+                SessionRow(id: $0, name: $0, aux: SessionRow.shortId($0), lamp: .ready,
+                           harness: ClaudeCodeAdapter().id)
+            }
+            let hoverHUD = StatusHUD()
+            hoverHUD.showIdle(rows: hoverRows)
+            hoverHUD.panel?.contentView?.layoutSubtreeIfNeeded()
+            let shown = hoverHUD.shownGridRowViews
+            shown.forEach { $0.setHovered(true) }
+            // Wait for the off-main metadata read, not for an authentication command.
+            for _ in 0..<100 {
+                if shown.allSatisfy({ $0.harnessMark.toolTip != nil }) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let workRow = shown.first { $0.identifier?.rawValue == "hover-work" }
+            let mainRow = shown.first { $0.identifier?.rawValue == "hover-main" }
+            check("agent icon shows its bound saved email",
+                  workRow?.harnessMark.toolTip == "Claude Code\nwork@example.test")
+            check("main agent icon shows its email despite a different default",
+                  mainRow?.harnessMark.toolTip == "Claude Code\npersonal@example.test")
+            check("agent row exposes the same account email",
+                  workRow?.toolTip?.contains("work@example.test") == true)
+            check("account icon retains its visible hover geometry",
+                  workRow?.harnessMark.frame.width ?? 0 > 0
+                  && workRow?.harnessMark.alphaValue ?? 0 > 0)
+            hoverHUD.hide()
             let pending = SavedAccount(label: "Work setup · work@example.test",
                                        configDirectory: support.appendingPathComponent("pending").path)
             try SavedAccountStore.shared.save(pending)
@@ -108,6 +138,9 @@ enum SavedAccountsDrill {
                   && hud.manageAccountsButton.frame.height > 0)
             check("saved account keeps its native command fixed", hud.launchRow.isHidden)
             check("saved account shows its own stored directory", hud.directoryRow.input.stringValue == account.directory)
+            if hud.directoryRow.input.stringValue != account.directory {
+                print("Directory fixture expected \(account.directory ?? "nil"), displayed \(hud.directoryRow.input.stringValue)")
+            }
             hud.showAgentFields(for: ClaudeCodeAdapter().id)
             check("main account retains its editable command", !hud.launchRow.isHidden
                   && hud.launchRow.input.stringValue == AgentDefaults.load(for: ClaudeCodeAdapter().id))
