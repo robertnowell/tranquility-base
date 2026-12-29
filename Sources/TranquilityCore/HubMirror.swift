@@ -39,16 +39,41 @@ public final class HubMirror: @unchecked Sendable {
         public let base: URL
         public let token: String
         public var session: URLSession = .shared
+        /// How long a request may be silent before it is given up, for a body
+        /// of no size. A request's timeout is a limit on silence, not on
+        /// duration: it starts again each time the system takes more of the
+        /// body.
+        public var stall: TimeInterval = 60
+        /// More silence for a larger body: a second a kilobyte, to
+        /// `quietCeiling`.
+        ///
+        /// The system takes a few hundred kilobytes of a body at once and
+        /// reports them sent, so a small page is silent from its first byte
+        /// to its last, and so is the end of a large one. Until 29 Dec 2026
+        /// every request had the same sixty seconds. On a link that carried
+        /// 2 to 16 KB a second that day, four passes gave up on a 0.09 MB
+        /// report that was on its way, and the hub had already stored one of
+        /// them when the app logged it as failed.
+        public var quietPerKilobyte: TimeInterval = 1
+        public var quietCeiling: TimeInterval = 300
         public init(base: URL, token: String, session: URLSession = .shared) {
             self.base = base; self.token = token; self.session = session
+        }
+        /// The silence a body of this many bytes is allowed.
+        public func quiet(for bytes: Int) -> TimeInterval {
+            stall + min(Double(bytes) / 1024 * quietPerKilobyte, quietCeiling)
         }
         public func post(_ path: String, json: [String: Any]) async throws -> (status: Int, body: Data) {
             var req = URLRequest(url: base.appendingPathComponent(path))
             req.httpMethod = "POST"
-            req.timeoutInterval = 60
             req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
             req.setValue("application/json", forHTTPHeaderField: "content-type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: json)
+            // A slash needs no escape in JSON, and one base64 character in 64
+            // is a slash: escaped, a 3.5 MB image was a 4.74 MB body, over the
+            // 4.5 MB a request to the hub may be.
+            let body = try JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes])
+            req.httpBody = body
+            req.timeoutInterval = quiet(for: body.count)
             let (data, response) = try await session.data(for: req)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             return (status, data)
@@ -84,6 +109,14 @@ public final class HubMirror: @unchecked Sendable {
         var notesLedger: LedgerMark?
         var notesDictation: DictationCursor?
         var notesRecent: [String: RecentMark]?
+        /// Pages the hub will not take as they are, by hash: why, and when
+        /// it said so. Optional for the reason the notes fields are.
+        var refused: [String: Refusal]?
+        struct Refusal: Codable, Equatable {
+            var reason: String; var atMs: Int64
+            /// How long it stands, when that is not a day.
+            var forMs: Int64? = nil
+        }
     }
     /// Where the ledger pass stopped: a byte offset into `ledger.jsonl`, and
     /// the hash of that file's first line, which is how a rotated or replaced
@@ -120,6 +153,10 @@ public final class HubMirror: @unchecked Sendable {
 
     public struct Report: Sendable, Equatable {
         public var documents = 0, turns = 0, renamed = 0, images = 0, notes = 0
+        /// Files that went up in parts: a video, a sound, a download.
+        public var files = 0
+        /// Pages on this Mac that the hub will not take as they are.
+        public var refused = 0
         public var failed = 0
         /// The hub refused this Mac's token. Kept apart from `failed` because
         /// it is not a bad run, it is a machine that is no longer connected:
@@ -170,6 +207,9 @@ public final class HubMirror: @unchecked Sendable {
                    uniquingKeysWith: { a, _ in a })
     }
 
+    /// The time, for the rules that count hours and minutes. A test sets it.
+    public var clock: @Sendable () -> Date = { Date() }
+
     private let lock = NSLock()
     /// Every touch of `state` goes through here; `withLock` is synchronous,
     /// so it is legal from the async passes where a bare lock() is not.
@@ -177,6 +217,9 @@ public final class HubMirror: @unchecked Sendable {
     private var state: State
     private var running = false
     private var pending = false
+    /// When the pass that is running began, and how the last one ended.
+    private var passStarted: Date?
+    private var lastPassFailed = false
     private var timer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "hub-mirror", qos: .utility)
 
@@ -298,22 +341,32 @@ public final class HubMirror: @unchecked Sendable {
             let again: Bool = sync { running = false; let a = pending; pending = false; return a }
             if again { kick() }
         }
+        let began = clock()
+        sync { passStarted = began }
         var report = Report()
-        if docs { await mirrorDocuments(&report) }
+        // The small things first, the pages after. Until 29 Dec 2026 the
+        // pages went first, so on a slow link an agent's turns waited behind
+        // every page: an agent that started at 18:05 UTC was unknown to the
+        // hub until 18:20, and its Open Report door said that nothing from
+        // it had reached the hub.
         if turns, store != nil { await mirrorTurns(&report) }
         if turns { await mirrorNotes(&report) }
         if names, store != nil { await mirrorNames(&report) }
         if let folderBook { await mirrorFolders(&report, book: folderBook()) }
+        if docs { await mirrorDocuments(&report) }
         report.note = report.failed == 0
             ? "ok: \(report.documents) documents, \(report.turns) turns, \(report.notes) notes"
+                + (report.refused > 0 ? "; \(report.refused) page(s) the hub will not take" : "")
             : "failed: \(report.failed) request(s); last: \(report.note)"
         let status = await heartbeat(report.note)
+        sync { passStarted = nil; lastPassFailed = report.failed > 0 || status != 200 }
         if status == 401 || status == 403 {
             report.unauthorized = status == 401
             report.note = Self.refusal(status)
         }
         save()
-        Self.trace?(report.note + (report.images > 0 ? " · \(report.images) image(s)" : ""))
+        Self.trace?(report.note + (report.images > 0 ? " · \(report.images) image(s)" : "")
+                    + (report.files > 0 ? " · \(report.files) file(s)" : ""))
         return report
     }
 
@@ -325,6 +378,8 @@ public final class HubMirror: @unchecked Sendable {
         /// and the slug it is filed under. Nil for a page read from disk.
         var stub: String? = nil
         var slug: String? = nil
+        /// What the page still carries inside it. See `Left`.
+        var left: Left = .nothing
     }
 
     // MARK: - Health: what was written and never delivered
@@ -419,11 +474,21 @@ public final class HubMirror: @unchecked Sendable {
         return out
     }
 
+    /// A page that still carries files inside it. They leave before the page
+    /// is hashed, so it waits behind every page that is ready to go.
+    struct Unprepared {
+        let path: String; let session: String; let slug: String?
+        let mtime: Date; let heavy: Bool
+    }
+
     func mirrorDocuments(_ report: inout Report) async {
         let fm = FileManager.default
         guard let dirs = try? fm.contentsOfDirectory(atPath: agentsRoot) else { return }
-        var candidates: [Candidate] = []
+        let now = clock()
+        var ready: [Candidate] = []
+        var unprepared: [Unprepared] = []
         var marks: [String: State.Mark] = [:]
+        let (sentBefore, refusedBefore) = sync { (state.sent, state.refused ?? [:]) }
         for (dir, session) in Self.sessionFolders(dirs, root: agentsRoot) {
             let base = agentsRoot + "/" + dir
             for path in Self.walk(base) where path != base + "/index.html" {
@@ -431,58 +496,158 @@ public final class HubMirror: @unchecked Sendable {
                       let size = attrs[.size] as? Int64,
                       let mtime = attrs[.modificationDate] as? Date else { continue }
                 let mtimeMs = Int64(mtime.timeIntervalSince1970 * 1000)
-                var hash: String? = nil
+                let slug = dir == session ? nil : Self.slug(path: path, base: base)
                 // An unchanged file is trusted from the last pass only once the
-                // hub has it. A page that has not gone through is read again,
-                // so a fix to how pages are prepared (1 Oct: images that were
-                // never moved) reaches it without anyone touching the file.
-                if let old = sync({ state.files[path] }), old.size == size, old.mtimeMs == mtimeMs,
-                   sync({ state.sent.contains(old.hash) }) {
-                    hash = old.hash
-                } else {
-                    guard var html = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
-                    if Self.isGeneratedIndex(html) { skip(path, "a generated index"); continue }
-                    if Self.isDraft(html) { skip(path, "still on the template"); continue }
-                    if Self.hasImagesToMove(html) {
-                        let moved = await moveImages(of: path, html: html, report: &report)
-                        if moved { html = (try? String(contentsOfFile: path, encoding: .utf8)) ?? html }
+                // hub has answered for it. A page that has not gone through is
+                // read again, so a fix to how pages are prepared (1 Oct: images
+                // that were never moved) reaches it without anyone touching the
+                // file. A page the hub refused is not read again until its
+                // bytes change or the refusal is a day old: reading 13 MB and
+                // sending it every 20 s was the whole of 29 Dec.
+                if let old = sync({ state.files[path] }), old.size == size, old.mtimeMs == mtimeMs {
+                    if sentBefore.contains(old.hash) { marks[path] = old; continue }
+                    if Self.stands(refusedBefore[old.hash], now: now) {
+                        marks[path] = old; report.refused += 1; continue
                     }
-                    hash = Self.sha256(html)
                 }
-                guard let hash else { continue }
-                // The mark is the file as it is now (an image move rewrites it).
-                let now = (try? fm.attributesOfItem(atPath: path)) ?? attrs
-                marks[path] = State.Mark(size: (now[.size] as? Int64) ?? size,
-                                         mtimeMs: Int64(((now[.modificationDate] as? Date) ?? mtime).timeIntervalSince1970 * 1000),
-                                         hash: hash)
-                candidates.append(Candidate(path: path, session: session, hash: hash, mtime: mtime,
-                                            slug: dir == session ? nil : Self.slug(path: path, base: base)))
+                guard let html = try? String(contentsOfFile: path, encoding: .utf8) else { continue }
+                if Self.isGeneratedIndex(html) { skip(path, "a generated index"); continue }
+                if Self.isDraft(html) { skip(path, "still on the template"); continue }
+                if let heavy = Self.filesToMove(html) {
+                    unprepared.append(Unprepared(path: path, session: session, slug: slug,
+                                                 mtime: mtime, heavy: heavy))
+                    continue
+                }
+                let hash = Self.sha256(html)
+                marks[path] = State.Mark(size: size, mtimeMs: mtimeMs, hash: hash)
+                ready.append(Candidate(path: path, session: session, hash: hash, mtime: mtime, slug: slug))
             }
         }
         sync { state.files = marks }
-        candidates += linkedCandidates()
+        let linked = linkedCandidates()
+        await deliver(ready + linked, askKnown: true, &report)
+
+        // Then the pages that carry files, and last the ones whose files go
+        // up in parts: a 13 MB recording must not stand in front of a report.
+        var heavyDone = 0
+        for page in unprepared.sorted(by: { ($0.heavy ? 1 : 0, $1.mtime) < ($1.heavy ? 1 : 0, $0.mtime) }) {
+            // A pass that was asked for while this one ran has turns and new
+            // pages to send. One heavy page a pass, then they go first again.
+            if page.heavy, heavyDone > 0, sync({ pending }) { break }
+            if page.heavy { heavyDone += 1 }
+            // Read now, not at the scan: the ready pages went first, and on
+            // a slow link that is minutes in which the agent may have
+            // written the page again.
+            guard let read = try? String(contentsOfFile: page.path, encoding: .utf8) else { continue }
+            let moved = await moveFiles(of: page.path, html: read, report: &report)
+            // No mark and no delivery: the hash of the text that was read
+            // is not the hash of the page that is there now.
+            if moved.left == .changed { continue }
+            if moved.left == .later {
+                // Part of a file went up and newer work is waiting. No mark:
+                // the next pass reads the page again and goes on from the
+                // part the hub does not have.
+                stillWaiting(Candidate(path: page.path, session: page.session, hash: Self.sha256(read), mtime: page.mtime),
+                             slug: page.slug ?? Self.slug(path: page.path, base: agentsRoot + "/" + page.session),
+                             why: "the files inside it are still going up")
+                break
+            }
+            let html = moved.rewritten ? ((try? String(contentsOfFile: page.path, encoding: .utf8)) ?? read) : read
+            let hash = Self.sha256(html)
+            // The mark is the file as it is now (a move rewrites it).
+            let attrs = try? fm.attributesOfItem(atPath: page.path)
+            let mtime = (attrs?[.modificationDate] as? Date) ?? page.mtime
+            sync {
+                state.files[page.path] = State.Mark(size: (attrs?[.size] as? Int64) ?? Int64(html.utf8.count),
+                                                    mtimeMs: Int64(mtime.timeIntervalSince1970 * 1000), hash: hash)
+            }
+            // A page rewritten a moment ago is not one the hub can already
+            // hold. Any other page may be: one whose post timed out after
+            // the hub stored it is learned from the question, not sent again.
+            await deliver([Candidate(path: page.path, session: page.session, hash: hash, mtime: page.mtime,
+                                     slug: page.slug, left: moved.left)],
+                          askKnown: !moved.rewritten, &report)
+        }
+
+        // A refusal is kept for as long as the bytes it was about exist.
+        sync {
+            guard let refused = state.refused else { return }
+            let live = Set(state.files.values.map(\.hash)).union(linked.map(\.hash))
+            state.refused = refused.filter { live.contains($0.key) }
+        }
+    }
+
+    /// Ask the hub which of these it holds, then send the rest, newest first.
+    ///
+    /// Newest first, because the page somebody is about to open is the one
+    /// that was just written. Until 29 Dec 2026 the order was oldest first,
+    /// and two pages from October and November that the hub always refused
+    /// stood in front of every new report on every pass.
+    func deliver(_ candidates: [Candidate], askKnown: Bool, _ report: inout Report) async {
+        let now = clock()
+        let (sentBefore, refusedBefore) = sync { (state.sent, state.refused ?? [:]) }
+        let waiting = candidates.filter { !sentBefore.contains($0.hash) }
+        let unsent = waiting.filter { !Self.stands(refusedBefore[$0.hash], now: now) }
+        report.refused += waiting.count - unsent.count
+        guard !unsent.isEmpty else { return }
 
         // Ask once which of the unsent hashes the hub already holds.
-        let sentBefore = sync { state.sent }
-        let unsent = candidates.filter { !sentBefore.contains($0.hash) }
         var known = Set<String>()
-        for chunk in stride(from: 0, to: unsent.count, by: 5000).map({ Array(unsent[$0..<min($0 + 5000, unsent.count)]) }) {
-            do {
-                let (status, body) = try await transport.post("api/ingest/known", json: ["hashes": chunk.map(\.hash)])
-                guard status == 200,
-                      let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                      let list = obj["known"] as? [String] else {
-                    report.failed += 1; report.note = "known: HTTP \(status)"; return
+        if askKnown {
+            for chunk in stride(from: 0, to: unsent.count, by: 5000).map({ Array(unsent[$0..<min($0 + 5000, unsent.count)]) }) {
+                do {
+                    let (status, body) = try await transport.post("api/ingest/known", json: ["hashes": chunk.map(\.hash)])
+                    guard status == 200,
+                          let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                          let list = obj["known"] as? [String] else {
+                        report.failed += 1; report.note = "known: HTTP \(status)"
+                        for c in unsent { stillWaiting(c, slug: slug(of: c), why: "the hub answered HTTP \(status)") }
+                        return
+                    }
+                    known.formUnion(list)
+                } catch {
+                    // The first request of a delivery. A hub that is down or
+                    // out of reach stops here, and each page still has to
+                    // tell its agent after ten minutes.
+                    report.failed += 1; report.note = "known: \(error.localizedDescription)"
+                    for c in unsent { stillWaiting(c, slug: slug(of: c), why: error.localizedDescription) }
+                    return
                 }
-                known.formUnion(list)
-            } catch { report.failed += 1; report.note = "known: \(error.localizedDescription)"; return }
+            }
+            sync { state.sent.formUnion(known) }
         }
-        sync { state.sent.formUnion(known) }
 
         let firstWrites = firstWriteTimes(for: Set(unsent.map(\.session)))
-        for c in unsent.filter({ !known.contains($0.hash) }).sorted(by: { $0.mtime < $1.mtime }) {
+        for c in unsent.filter({ !known.contains($0.hash) }).sorted(by: { $0.mtime > $1.mtime }) {
+            let slug = slug(of: c)
+            if held(.pages) {
+                report.failed += 1; report.note = "ingest \(slug): the hub's daily limit for pages is used"
+                stillWaiting(c, slug: slug, why: "this account's daily limit for pages at the hub is used")
+                continue
+            }
             guard let html = c.stub ?? (try? String(contentsOfFile: c.path, encoding: .utf8)) else { continue }
-            let slug = c.slug ?? Self.slug(path: c.path, base: agentsRoot + "/" + c.session)
+            // The hub's own ceiling, checked here: a page over it is refused
+            // whole, after every byte has been sent.
+            let bytes = html.utf8.count
+            guard bytes <= Self.maxPage else {
+                let size = String(format: "%.1f MB", Double(bytes) / 1_000_000)
+                switch c.left {
+                case .unsent:
+                    // Its files are on their way, and the pass that moved
+                    // them has already said why it stopped.
+                    stillWaiting(c, slug: slug, why: "the files inside it (\(size)) have not all gone up")
+                case .later, .changed:
+                    continue
+                case .nothing, .untaken:
+                    report.failed += 1
+                    let why = c.left == .nothing
+                        ? "too large for the hub (\(size) of its own HTML, scripts, fonts or data; the hub takes 4 MB)"
+                        : "too large for the hub (\(size)), and this hub does not take the files inside it"
+                    report.note = "ingest \(slug): \(why)"
+                    refuse(c, slug: slug, why: why, remember: true)
+                }
+                continue
+            }
             var json: [String: Any] = [
                 "session_id": c.session, "slug": slug, "title": Self.title(of: html, slug: slug),
                 "html": html, "device": device,
@@ -497,10 +662,24 @@ public final class HubMirror: @unchecked Sendable {
                 guard (200..<300).contains(status) else {
                     report.failed += 1
                     report.note = "ingest \(slug): HTTP \(status) \(String(decoding: body.prefix(120), as: UTF8.self))"
-                    refused(c, slug: slug, status: status, bytes: html.utf8.count)
+                    let size = String(format: "%.1f MB", Double(bytes) / 1_000_000)
+                    if Self.finalAnswers.contains(status) {
+                        let why = status == 413
+                            ? "too large for the hub (HTTP 413, \(size) after its files were moved out)"
+                            : "the hub answered HTTP \(status) (\(size))"
+                        // A page whose files are still on their way is not
+                        // the page the hub will be asked to take once they
+                        // move, so that answer is not kept.
+                        refuse(c, slug: slug, why: why, remember: c.left != .unsent)
+                    } else {
+                        if status == 429 { hold(.pages) }
+                        stillWaiting(c, slug: slug, why: status == 429
+                            ? "this account's daily limit for pages at the hub is used"
+                            : "the hub answered HTTP \(status)")
+                    }
                     continue
                 }
-                sync { state.sent.insert(c.hash) }
+                sync { state.sent.insert(c.hash); firstFailure[c.hash] = nil }
                 Self.clearRefusal(session: c.session, slug: slug, root: artifactRoot)
                 report.documents += 1
                 // The first page this Mac ever mirrors comes forward by
@@ -510,40 +689,121 @@ public final class HubMirror: @unchecked Sendable {
                     FirstReport.spent()
                     show(at)
                 }
-            } catch { report.failed += 1; report.note = "ingest \(slug): \(error.localizedDescription)" }
+            } catch {
+                report.failed += 1; report.note = "ingest \(slug): \(error.localizedDescription)"
+                stillWaiting(c, slug: slug, why: error.localizedDescription)
+            }
         }
+    }
+
+    func slug(of c: Candidate) -> String {
+        c.slug ?? Self.slug(path: c.path, base: agentsRoot + "/" + c.session)
+    }
+
+    // MARK: - A daily limit
+
+    /// The hub gives each account a daily budget of pages and of files, and
+    /// answers 429 until midnight UTC once one is used. Sending the same
+    /// body again every 20 s gets the same answer, so nothing of that kind
+    /// is sent for an hour. Until 29 Dec 2026 a 429 was retried on every
+    /// pass like any other failure.
+    enum Budget: String { case pages, files }
+    private var heldUntil: [Budget: Date] = [:]
+    func hold(_ budget: Budget) {
+        let until = clock().addingTimeInterval(Self.limitHold)
+        sync { heldUntil[budget] = until }
+        Self.trace?("the hub's daily limit for \(budget.rawValue) is used; not asked again for an hour")
+    }
+    func held(_ budget: Budget) -> Bool {
+        let now = clock()
+        return sync { heldUntil[budget].map { $0 > now } ?? false }
     }
 
     // MARK: - Refused pages
 
-    /// Pages the hub refused, already reported, so each is reported once per
-    /// version rather than every 20 s.
+    /// The hub's ceiling for one page (hq-app `app/api/ingest/route.ts`).
+    static let maxPage = 4 * 1024 * 1024
+    /// Answers that are about these bytes and will be the same next time.
+    static let finalAnswers: Set<Int> = [400, 413, 415, 422]
+    /// A refusal is asked again after a day: the hub may have changed.
+    static let refusalStands: TimeInterval = 86_400
+    /// A refusal for files this hub does not take is asked again after an
+    /// hour, which is how long the app does not ask a hub for a route it
+    /// lacks. A hub that gains the route has the page within the hour.
+    static let untakenStands: TimeInterval = 3_600
+    /// How long nothing is sent against a daily limit the hub says is used.
+    static let limitHold: TimeInterval = 3_600
+    /// How long a page fails before its agent is told it is still waiting.
+    static let tellAfter: TimeInterval = 600
+
+    static func stands(_ refusal: State.Refusal?, now: Date) -> Bool {
+        guard let refusal else { return false }
+        // A refusal dated after now was written while the clock was ahead.
+        // It does not stand: the page is asked about once, and dated again.
+        let age = now.timeIntervalSince1970 * 1000 - Double(refusal.atMs)
+        return age >= 0 && age < Double(refusal.forMs ?? Int64(refusalStands * 1000))
+    }
+
+    /// Pages already reported, so each is reported once per version rather
+    /// than every 20 s, and when each page first failed in this run.
     private var reportedRefusals = Set<String>()
+    private var reportedWaits = Set<String>()
+    private var firstFailure: [String: Date] = [:]
 
     /// A refused page is reported once, with its reason, and left as a note
     /// the agent that wrote it is shown at its next prompt (tbase-hook.sh).
     /// Before 1 Oct 2026 a refusal reached only app.log.
-    func refused(_ c: Candidate, slug: String, status: Int, bytes: Int) {
-        let first: Bool = sync { reportedRefusals.insert(c.hash).inserted }
-        guard first else { return }
-        let size = String(format: "%.1f MB", Double(bytes) / 1_000_000)
-        let why = status == 413
-            ? "too large for the hub (HTTP 413, \(size) after inline images were moved out)"
-            : "the hub answered HTTP \(status) (\(size))"
+    ///
+    /// `remember` keeps the refusal with the page's hash, so the same bytes
+    /// are not sent again until they change or a day has passed. Until
+    /// 29 Dec 2026 nothing was kept: two refused pages, 13.1 and 11.9 MB,
+    /// were sent on every pass, 14,021 passes in five days.
+    func refuse(_ c: Candidate, slug: String, why: String, remember: Bool) {
+        let now = clock()
+        let asked: Bool = sync {
+            let before = state.refused?[c.hash] != nil
+            if remember {
+                var all = state.refused ?? [:]
+                all[c.hash] = State.Refusal(reason: why, atMs: Int64(now.timeIntervalSince1970 * 1000),
+                                            forMs: c.left == .untaken ? Int64(Self.untakenStands * 1000) : nil)
+                state.refused = all
+            }
+            return before || !reportedRefusals.insert(c.hash).inserted
+        }
+        guard !asked else { return }
         Failures.report(.pageRefused, reason: "page not sent: \(why)", session: c.session)
-        Self.writeRefusal(session: c.session, slug: slug, path: c.path, reason: why, root: artifactRoot)
+        Self.writeRefusal(session: c.session, slug: slug, path: c.path, reason: why, kind: "refused", root: artifactRoot)
     }
 
-    /// `<support>/hub-refused/<session>.json`: slug → {path, reason, at, told}.
+    /// A page that keeps failing for a reason that may pass (a timeout, a
+    /// lost connection, a hub that is down) says so to its agent once it has
+    /// failed for ten minutes. On 29 Dec 2026 two reports timed out for 23
+    /// and 14 minutes, and the hub's notice told the reader that the agent
+    /// knew why. Nothing had told it.
+    func stillWaiting(_ c: Candidate, slug: String, why: String) {
+        let now = clock()
+        let tell: Bool = sync {
+            let first = firstFailure[c.hash] ?? now
+            firstFailure[c.hash] = first
+            guard now.timeIntervalSince(first) >= Self.tellAfter else { return false }
+            return reportedWaits.insert(c.hash).inserted
+        }
+        guard tell else { return }
+        Self.writeRefusal(session: c.session, slug: slug, path: c.path,
+                          reason: "not on the hub yet: \(why). This Mac tries again on every pass",
+                          kind: "waiting", root: artifactRoot)
+    }
+
+    /// `<support>/hub-refused/<session>.json`: slug → {path, reason, kind, at, told}.
     static func refusalFile(session: String, root: String?) -> URL? {
         guard let root, session.allSatisfy({ $0.isHexDigit || $0 == "-" }), session.count <= 64 else { return nil }
         return URL(fileURLWithPath: root).appendingPathComponent("hub-refused/\(session).json")
     }
 
-    static func writeRefusal(session: String, slug: String, path: String, reason: String, root: String?) {
+    static func writeRefusal(session: String, slug: String, path: String, reason: String, kind: String, root: String?) {
         guard let file = refusalFile(session: session, root: root) else { return }
         var all = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any]) ?? [:]
-        all[slug] = ["path": path, "reason": reason, "at": iso(Date()), "told": false]
+        all[slug] = ["path": path, "reason": reason, "kind": kind, "at": iso(Date()), "told": false]
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data = try? JSONSerialization.data(withJSONObject: all, options: [.sortedKeys]) {
             try? data.write(to: file, options: .atomic)
@@ -778,69 +1038,184 @@ public final class HubMirror: @unchecked Sendable {
         SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined()
     }
 
-    // MARK: - Images
+    // MARK: - Embedded files
 
-    /// Inline `data:` images, and files beside the page, both leave the page
-    /// for the media bucket and the page points at them by absolute address.
+    /// Inline `data:` files, and images beside the page, leave the page for
+    /// the media bucket, and the page points at them by absolute address.
     /// The extractor's rule, with the app doing the upload instead of a
     /// Google account on the laptop. All-or-nothing per page: a page with a
     /// hole is worse than a heavy one.
-    /// Only the head of an inline image is matched by pattern. The payload
-    /// is read by `dataImages`, by hand: the old pattern ended in an
-    /// unbounded `[A-Za-z0-9+/=\\s]{40,}`, and ICU returns no match at all
-    /// once one run is a few hundred kilobytes. Measured 1 Oct 2026 on a
-    /// 15.6 MB gallery of 62 webp screenshots: zero images found, the page
-    /// sent whole, HTTP 413 every 20 s, and its Open Report door landed on
-    /// the agent page because the hub never had the report.
+    ///
+    /// Three kinds leave. An image, wherever it sits (1 Oct 2026: a gallery
+    /// of 62 screenshots, 15.6 MB). A video or a sound, wherever it sits
+    /// (15 Oct: one screen recording, 13.0 MB in a page of 0.02 MB). Any
+    /// other file that is the target of a link, which is a download (10 Nov:
+    /// a 10.0 MB patch). Until 29 Dec only the first kind was known, so the
+    /// other two pages went up whole on every pass and the hub refused them
+    /// 14,021 times in five days. A font in a stylesheet, a script and a
+    /// frame's source stay where they are: fetched from another origin, the
+    /// page would lose them.
+    ///
+    /// Only the head is matched by pattern. The payload is read by hand: the
+    /// old pattern ended in an unbounded `[A-Za-z0-9+/=\\s]{40,}`, and ICU
+    /// returns no match at all once one run is a few hundred kilobytes.
+    /// Measured 1 Oct 2026 on a 15.6 MB gallery of 62 webp screenshots: zero
+    /// images found, the page sent whole, HTTP 413 every 20 s, and its Open
+    /// Report door landed on the agent page because the hub never had the
+    /// report.
     static let dataURIHead = try! NSRegularExpression(
-        pattern: "data:(image/(?:jpeg|jpg|png|gif|webp|avif));base64,", options: [])
+        pattern: "data:([a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*)(?:;[a-z0-9_-]+=[a-z0-9_.,+-]+)*;base64,",
+        options: [.caseInsensitive])
+    static let imageTypes: Set<String> = ["image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/avif"]
+    static let downloadName = try! NSRegularExpression(
+        pattern: "\\sdownload\\s*=\\s*(?:\"([^\"]{1,200})\"|'([^']{1,200})')", options: [.caseInsensitive])
 
-    /// Every inline image: the whole `data:` text to replace, its type, and
-    /// its base64 with whitespace removed. A payload shorter than 40
-    /// characters is not an image worth moving, as before.
-    static func dataImages(in html: String) -> [(find: String, mime: String, base64: String)] {
+    /// One file inside a page: the whole `data:` text to replace, its type,
+    /// its base64 with whitespace removed, and the name its link gives it.
+    struct Embedded {
+        /// Where the whole `data:` address sits in the page, in UTF-16.
+        let at: NSRange
+        let find: String; let mime: String; let base64: String; let name: String?
+        var isImage: Bool { HubMirror.imageTypes.contains(mime) }
+        /// Near enough to sort by, without decoding.
+        var size: Int { base64.count / 4 * 3 }
+    }
+
+    /// Every file that leaves the page. A payload shorter than 40 characters
+    /// is not worth moving, as before.
+    static func embeddedFiles(in html: String) -> [Embedded] {
         let utf16 = Array(html.utf16)
         func isPayload(_ c: UInt16) -> Bool {
             (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
                 || c == 43 || c == 47 || c == 61 || c == 32 || c == 10 || c == 13 || c == 9
         }
-        var out: [(String, String, String)] = []
+        var out: [Embedded] = []
         let ns = html as NSString
         for m in dataURIHead.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            let mime = ns.substring(with: m.range(at: 1)).lowercased()
+            let link = anchor(utf16, before: m.range.location)
+            guard imageTypes.contains(mime) || mime.hasPrefix("video/") || mime.hasPrefix("audio/") || link != nil
+            else { continue }
             var end = m.range.location + m.range.length
             while end < utf16.count, isPayload(utf16[end]) { end += 1 }
             let start = m.range.location + m.range.length
             guard end - start >= 40 else { continue }
+            // An address in quotes or in `url(` ends at the matching quote or
+            // bracket. One that ends anywhere else is not a payload read to
+            // its end: `%2B` in the middle of it, or prose that follows an
+            // address nobody closed. It stays in the page as it is. A video
+            // or a sound is moved only from such a place. An image written
+            // bare is moved as it always was.
+            let before = m.range.location > 0 ? utf16[m.range.location - 1] : 0
+            let after = end < utf16.count ? utf16[end] : 0
+            if before == 34 || before == 39 { guard after == before else { continue } }
+            else if before == 40 { guard after == 41 else { continue } }
+            else if !imageTypes.contains(mime) { continue }
             let whole = ns.substring(with: NSRange(location: m.range.location, length: end - m.range.location))
             let payload = ns.substring(with: NSRange(location: start, length: end - start)).filter { !$0.isWhitespace }
-            out.append((whole, ns.substring(with: m.range(at: 1)), payload))
+            var name: String?
+            if let link {
+                // The tag, without the payload in the middle of it.
+                var close = end
+                while close < utf16.count, close - end < 512, utf16[close] != 62 { close += 1 }
+                let tag = ns.substring(with: NSRange(location: link, length: m.range.location - link))
+                    + ns.substring(with: NSRange(location: end, length: close - end))
+                if let d = downloadName.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)) {
+                    let r = d.range(at: 1).location != NSNotFound ? d.range(at: 1) : d.range(at: 2)
+                    name = (tag as NSString).substring(with: r)
+                }
+            }
+            out.append(Embedded(at: NSRange(location: m.range.location, length: end - m.range.location),
+                                find: whole, mime: mime, base64: payload, name: name))
         }
         return out
     }
+
+    /// Where the `<a` tag opens, when the text at `at` is the value of its
+    /// `href`; nil for anything else. A link is a download. A stylesheet's
+    /// `href`, a script's `src` and a font in CSS are the page itself.
+    static func anchor(_ utf16: [UInt16], before at: Int) -> Int? {
+        func lower(_ c: UInt16) -> UInt16 { (c >= 65 && c <= 90) ? c + 32 : c }
+        guard at >= 6 else { return nil }
+        let quote = utf16[at - 1]
+        guard quote == 34 || quote == 39,
+              utf16[at - 2] == 61,
+              Array(utf16[(at - 6)..<(at - 2)]).map(lower) == Array("href".utf16) else { return nil }
+        var i = at - 7
+        while i >= 0, at - i < 4096 {
+            if utf16[i] == 62 { return nil }
+            if utf16[i] == 60 {
+                guard i + 2 < utf16.count, lower(utf16[i + 1]) == 97 else { return nil }
+                let next = utf16[i + 2]
+                return (next == 32 || next == 10 || next == 13 || next == 9) ? i : nil
+            }
+            i -= 1
+        }
+        return nil
+    }
+
     static let relativeRef = try! NSRegularExpression(
         pattern: "<(?:img|source|video)\\b[^>]*?\\s(?:src|poster)=\"((?!https?:|data:|/|#|//)[^\"?#]+?\\.(?:png|jpe?g|gif|webp|avif))\"",
         options: .caseInsensitive)
-    static let maxImage = 3_500_000
+    /// One image in one call (hq-app `app/api/ingest/assets/route.ts`).
+    /// The route takes 3.5 MB. A request body over 4.5 MB never reaches it,
+    /// and 3.2 MB is 4.27 MB as base64, so a larger image goes in parts.
+    static let maxImage = 3_200_000
+    /// Anything larger, and anything that is not an image, goes up in parts
+    /// of this size, each under the platform's 4.5 MB body limit once it is
+    /// base64 (hq-app `app/api/ingest/files/route.ts`).
+    static let filePart = 2_000_000
+    static let fileParts = 32
+    static var maxFile: Int { filePart * fileParts }
     static let mimeByExt = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
                             "gif": "image/gif", "webp": "image/webp", "avif": "image/avif"]
 
-    static func hasImagesToMove(_ html: String) -> Bool {
-        let range = NSRange(html.startIndex..., in: html)
-        return !dataImages(in: html).isEmpty || relativeRef.firstMatch(in: html, range: range) != nil
+    /// Nil when the page carries nothing to move. Otherwise whether any of
+    /// it has to go up in parts, which is what sends a page to the back.
+    static func filesToMove(_ html: String) -> Bool? {
+        let files = embeddedFiles(in: html)
+        if files.contains(where: { !$0.isImage || $0.size > maxImage }) { return true }
+        if !files.isEmpty { return false }
+        return relativeRef.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)) != nil ? false : nil
     }
 
-    /// Returns true when the page on disk was rewritten.
-    func moveImages(of path: String, html: String, report: inout Report) async -> Bool {
+    /// What a page still carries inside it after a move was tried.
+    enum Left: Equatable {
+        /// Nothing: this is the page the hub is asked to take.
+        case nothing
+        /// Files that did not all go up this time. The next pass tries again.
+        case unsent
+        /// Files this hub does not take: no such route, or one over its size.
+        case untaken
+        /// A file that is part of the way up, stopped so that turns and new
+        /// pages go first. The next pass goes on from the part the hub lacks.
+        case later
+        /// The page was written again while its files went up. Nothing of
+        /// this pass is true of it any more: the next pass reads it afresh.
+        case changed
+    }
+
+    enum Sent { case at(String), failed, untaken, later }
+
+    /// Move every embedded file out, and say what is left.
+    ///
+    /// Each file is replaced where it was found, not wherever the same text
+    /// occurs: a file that is both a link's target and a frame's source
+    /// leaves the link and stays in the frame. The page is written only if
+    /// the file on disk is still the text that was read. An upload can take
+    /// minutes, the agent may have written the page again, and a rewrite of
+    /// the old text would put it back over the new one with its old date.
+    func moveFiles(of path: String, html: String, report: inout Report) async -> (rewritten: Bool, left: Left) {
         let dir = (path as NSString).deletingLastPathComponent
-        let range = NSRange(html.startIndex..., in: html)
-        struct Move { let find: String; let bytes: Data; let mime: String }
+        struct Move { let at: NSRange?; let find: String; let bytes: Data; let mime: String; let name: String? }
         var moves: [Move] = []
-        for image in Self.dataImages(in: html) {
-            guard let bytes = Data(base64Encoded: image.base64) else { continue }
-            moves.append(Move(find: image.find, bytes: bytes, mime: image.mime))
+        for file in Self.embeddedFiles(in: html) {
+            guard let bytes = Data(base64Encoded: file.base64) else { continue }
+            moves.append(Move(at: file.at, find: file.find, bytes: bytes,
+                              mime: file.mime == "image/jpg" ? "image/jpeg" : file.mime, name: file.name))
         }
         var seenRefs = Set<String>()
-        for m in Self.relativeRef.matches(in: html, range: range) {
+        for m in Self.relativeRef.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
             guard let rr = Range(m.range(at: 1), in: html) else { continue }
             let rel = String(html[rr])
             guard !seenRefs.contains(rel) else { continue }
@@ -848,38 +1223,125 @@ public final class HubMirror: @unchecked Sendable {
             let target = URL(fileURLWithPath: dir).appendingPathComponent(rel).standardizedFileURL.path
             guard target.hasPrefix(dir + "/"), let bytes = FileManager.default.contents(atPath: target) else { continue }
             let ext = (target as NSString).pathExtension.lowercased()
-            moves.append(Move(find: "\"" + rel + "\"", bytes: bytes, mime: Self.mimeByExt[ext] ?? "application/octet-stream"))
+            moves.append(Move(at: nil, find: "\"" + rel + "\"", bytes: bytes,
+                              mime: Self.mimeByExt[ext] ?? "application/octet-stream", name: nil))
         }
-        guard !moves.isEmpty else { return false }
-        var rewritten = html
+        guard !moves.isEmpty else { return (false, .nothing) }
+        var placed: [(at: NSRange, url: String)] = []
+        var named: [(find: String, with: String)] = []
         for mv in moves {
-            guard mv.bytes.count <= Self.maxImage else { Self.trace?("image too large to move in \(slugName(path))"); return false }
             let sha = Self.sha256(mv.bytes)
             var url = sync { state.assets[sha] }
             if url == nil {
-                do {
-                    let (status, body) = try await transport.post("api/ingest/assets", json: [
-                        "content_type": mv.mime, "data_base64": mv.bytes.base64EncodedString(), "sha256": sha])
-                    guard status == 200,
-                          let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                          let u = obj["url"] as? String else {
-                        report.failed += 1; report.note = "asset: HTTP \(status)"; return false
-                    }
-                    url = u
-                    sync { state.assets[sha] = u }
-                    report.images += 1
-                } catch { report.failed += 1; report.note = "asset: \(error.localizedDescription)"; return false }
+                let oneCall = Self.imageTypes.contains(mv.mime) && mv.bytes.count <= Self.maxImage
+                let sent = oneCall
+                    ? await sendImage(mv.bytes, sha: sha, mime: mv.mime, report: &report)
+                    : await sendFile(mv.bytes, sha: sha, mime: mv.mime, name: mv.name, report: &report)
+                switch sent {
+                case .at(let address): url = address; sync { state.assets[sha] = address }
+                case .failed: return (false, .unsent)
+                case .later: return (false, .later)
+                case .untaken:
+                    Self.trace?("a file in \(slugName(path)) is one this hub does not take")
+                    return (false, .untaken)
+                }
             }
-            let replacement = mv.find.hasPrefix("\"") ? "\"" + url! + "\"" : url!
-            rewritten = rewritten.replacingOccurrences(of: mv.find, with: replacement)
+            if let at = mv.at { placed.append((at, url!)) } else { named.append((mv.find, "\"" + url! + "\"")) }
         }
-        guard rewritten != html else { return false }
+        // From the end of the page to its start, so each place is still
+        // where the scan found it.
+        let text = NSMutableString(string: html)
+        for p in placed.sorted(by: { $0.at.location > $1.at.location }) { text.replaceCharacters(in: p.at, with: p.url) }
+        var rewritten = text as String
+        for n in named { rewritten = rewritten.replacingOccurrences(of: n.find, with: n.with) }
+        guard rewritten != html else { return (false, .nothing) }
+        guard (try? String(contentsOfFile: path, encoding: .utf8)) == html else {
+            Self.trace?("\(slugName(path)) changed while its files went up; it is read again on the next pass")
+            return (false, .changed)
+        }
         HubReconcile.write(rewritten, to: URL(fileURLWithPath: path))
-        Self.trace?("moved \(moves.count) image(s) out of \(slugName(path))")
-        return true
+        Self.trace?("moved \(moves.count) file(s) out of \(slugName(path))")
+        return (true, .nothing)
+    }
+
+    /// One image, whole, in one call.
+    ///
+    /// A 413 or a 415 is about these bytes and is the same next time: an
+    /// image whose bytes are not the type its address claims, or one the
+    /// route finds too large. Until 29 Dec 2026 both were failures like a
+    /// timeout, so the image was posted again on every pass.
+    func sendImage(_ bytes: Data, sha: String, mime: String, report: inout Report) async -> Sent {
+        if held(.files) {
+            report.failed += 1; report.note = "asset: the hub's daily limit for files is used"; return .failed
+        }
+        do {
+            let (status, body) = try await transport.post("api/ingest/assets", json: [
+                "content_type": mime, "data_base64": bytes.base64EncodedString(), "sha256": sha])
+            if status == 413 || status == 415 { return .untaken }
+            if status == 429 { hold(.files) }
+            guard status == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let url = obj["url"] as? String else {
+                report.failed += 1; report.note = "asset: HTTP \(status)"; return .failed
+            }
+            report.images += 1
+            return .at(url)
+        } catch { report.failed += 1; report.note = "asset: \(error.localizedDescription)"; return .failed }
+    }
+
+    /// Until when not to ask a hub that has no route for files.
+    private var filesUntakenUntil: Date?
+
+    /// One file, in parts. Every call names the whole file. The hub answers
+    /// with the file's address once it holds all of it, and otherwise with
+    /// the parts it holds, so a pass that was cut off resumes at the first
+    /// missing part instead of at byte zero.
+    func sendFile(_ bytes: Data, sha: String, mime: String, name: String?, report: inout Report) async -> Sent {
+        if let until = sync({ filesUntakenUntil }), until > clock() { return .untaken }
+        guard bytes.count <= Self.maxFile else { return .untaken }
+        if held(.files) {
+            report.failed += 1; report.note = "file: the hub's daily limit for files is used"; return .failed
+        }
+        let parts = max(1, (bytes.count + Self.filePart - 1) / Self.filePart)
+        var whole: [String: Any] = ["sha256": sha, "bytes": bytes.count, "content_type": mime, "parts": parts]
+        if let name { whole["name"] = name }
+        var step: [String: Any] = [:]
+        // One question, one call a part, one call to close, and two to spare.
+        for _ in 0..<(parts + 4) {
+            do {
+                let (status, body) = try await transport.post("api/ingest/files", json: whole.merging(step) { $1 })
+                if status == 404 || status == 405 {
+                    let again = clock().addingTimeInterval(3600)
+                    sync { filesUntakenUntil = again }
+                    return .untaken
+                }
+                if status == 413 || status == 415 { return .untaken }
+                if status == 429 { hold(.files) }
+                guard status == 200, let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+                    report.failed += 1; report.note = "file: HTTP \(status)"; return .failed
+                }
+                if let url = obj["url"] as? String { report.files += 1; return .at(url) }
+                let have = Set(((obj["have"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.intValue })
+                if let next = (0..<parts).first(where: { !have.contains($0) }) {
+                    // A part went up in this pass and another pass has been
+                    // asked for: turns and new pages go before the next part.
+                    // On a link of 16 KB a second a part is three minutes,
+                    // and a 13 MB recording in one pass was eighteen.
+                    if step["part"] != nil, sync({ pending }) { return .later }
+                    let from = bytes.startIndex + next * Self.filePart
+                    let to = min(from + Self.filePart, bytes.endIndex)
+                    step = ["part": next, "data_base64": bytes.subdata(in: from..<to).base64EncodedString()]
+                } else {
+                    step = ["complete": true]
+                }
+            } catch { report.failed += 1; report.note = "file: \(error.localizedDescription)"; return .failed }
+        }
+        report.failed += 1; report.note = "file: the hub did not finish \(sha.prefix(8))"
+        return .failed
     }
 
     private func slugName(_ path: String) -> String { (path as NSString).lastPathComponent }
+
 
     // MARK: - Turns
 
@@ -1415,6 +1877,47 @@ public final class HubMirror: @unchecked Sendable {
         case 403: return "refused by the hub"
         default:  return "the hub answered \(status)"
         }
+    }
+
+    // MARK: - What the hub holds
+
+    /// A new page is on the hub within this long when nothing is wrong.
+    static let usualArrival: TimeInterval = 60
+
+    /// Whether the hub holds the page at `path` as it is on disk now, as far
+    /// as this Mac knows: the file is the one that was last hashed, and the
+    /// hub took that hash.
+    public func holds(path: String) -> Bool {
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: real),
+              let size = attrs[.size] as? Int64,
+              let mtime = attrs[.modificationDate] as? Date else { return false }
+        let mtimeMs = Int64(mtime.timeIntervalSince1970 * 1000)
+        return sync {
+            guard let mark = state.files[path] ?? state.files[real],
+                  mark.size == size, mark.mtimeMs == mtimeMs else { return false }
+            return state.sent.contains(mark.hash)
+        }
+    }
+
+    /// Whether a page should be read from this Mac for now: the hub does not
+    /// hold it, and it is late or the passes are failing.
+    ///
+    /// A page written a moment ago on a working link is not read here. The
+    /// hub shows it as soon as it lands, in the window where it is shared
+    /// and discussed. On 29 Dec 2026 three reports sat on this Mac's disk
+    /// for 23, 14 and 15 minutes while their Open Report door showed a hub
+    /// notice that the report had not arrived.
+    public func readHere(path: String) -> Bool {
+        if holds(path: path) { return false }
+        let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        guard let mtime = (try? FileManager.default.attributesOfItem(atPath: real))?[.modificationDate] as? Date
+        else { return false }
+        let now = clock()
+        let struggling: Bool = sync {
+            lastPassFailed || passStarted.map { now.timeIntervalSince($0) > Self.usualArrival } ?? false
+        }
+        return struggling || now.timeIntervalSince(mtime) > Self.usualArrival
     }
 
     /// For the Setup row: when this Mac last spoke to the hub, and what it said.

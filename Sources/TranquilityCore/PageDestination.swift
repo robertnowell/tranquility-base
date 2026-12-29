@@ -37,9 +37,23 @@ public extension HubApp {
     /// The one resolver every door and every hub link goes through, so the
     /// card, the local hub and the mirror cannot disagree about where a page
     /// is read.
+    ///
+    /// A page the hub should hold and does not is read from this Mac until
+    /// it arrives (`HubMirror.readHere`). Ruled 10 Sep that a report is read
+    /// in the hub, and that still holds for every page the hub has. Measured
+    /// 29 Dec 2026 on a link that carried 16 KB a second: three doors opened
+    /// a hub notice that the report had not arrived, for 23, 14 and 15
+    /// minutes, while each report was complete on this disk.
     static func destination(forReportPath path: String,
-                            base: URL? = HubApp.baseURL) -> PageDestination {
-        if let hub = openURL(forReportPath: path, base: base) { return .hub(hub) }
+                            base: URL? = HubApp.baseURL,
+                            mirror: HubMirror? = HubMirror.shared,
+                            agentsRoot: String? = nil) -> PageDestination {
+        if let (session, slug) = agentsRoot.map({ locate(path, root: $0) }) ?? locate(path),
+           let hub = openURL(session: session, slug: slug, base: base) {
+            // An agent's own hub (no slug) is not a page the mirror sends.
+            if let mirror, slug != nil, mirror.readHere(path: path) { return .file(path) }
+            return .hub(hub)
+        }
         if let live = ArtifactStore.liveAddress(of: path) { return .live(live) }
         return .file(path)
     }
