@@ -216,13 +216,29 @@ if event == "UserPromptSubmit":
                     notes = json.load(fh)
                 fresh = {k: v for k, v in notes.items() if isinstance(v, dict) and not v.get("told")}
                 if fresh:
-                    lines = ["- %s (%s): %s" % (k, v.get("path", ""), v.get("reason", "refused")) for k, v in fresh.items()]
-                    prompt_context.append(
-                        "A PAGE YOU WROTE DID NOT REACH THE HUB, so the person pressing Open Report "
-                        "sees a 'not on the hub yet' notice instead of your report:\n" + "\n".join(lines) +
-                        "\nMake it fit: inline images are moved out automatically, so what is left is "
-                        "the page's own HTML, scripts, fonts or data. Rewrite the file at the same path "
-                        "and it is sent again on the next pass. Tell the person if you cannot.")
+                    def lines(kind):
+                        return ["- %s (%s): %s" % (k, v.get("path", ""), v.get("reason", "refused"))
+                                for k, v in fresh.items() if kind_of(v) == kind]
+                    # A note with no kind, or one this hook does not know, is a refusal:
+                    # every note is shown before it is marked as told.
+                    def kind_of(v):
+                        return "waiting" if v.get("kind") == "waiting" else "refused"
+                    refused, waiting = lines("refused"), lines("waiting")
+                    if refused:
+                        prompt_context.append(
+                            "A PAGE YOU WROTE DID NOT REACH THE HUB, so the person pressing Open Report "
+                            "reads the copy on this Mac and cannot share it:\n" + "\n".join(refused) +
+                            "\nMake it fit: images, video, sound and download links are moved out "
+                            "automatically, so what is left is the page's own HTML, scripts, fonts or data. "
+                            "Rewrite the file at the same path and it is sent again on the next pass. "
+                            "Tell the person if you cannot.")
+                    if waiting:
+                        prompt_context.append(
+                            "A PAGE YOU WROTE IS NOT ON THE HUB YET. The upload from this Mac keeps failing, "
+                            "and this Mac keeps trying:\n" + "\n".join(waiting) +
+                            "\nThe page is not at fault, so do not rewrite it. The person pressing Open Report "
+                            "reads the copy on this Mac until the upload goes through. If the person needs to "
+                            "act on the page now, put what they need in your reply.")
                     for k in fresh:
                         notes[k]["told"] = True
                     tmp = rpath + ".tmp"

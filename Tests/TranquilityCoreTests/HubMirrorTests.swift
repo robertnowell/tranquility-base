@@ -309,6 +309,10 @@ final class HubMirrorTests: XCTestCase {
             func post(_ path: String, json: [String: Any]) async throws -> (status: Int, body: Data) {
                 switch path {
                 case "api/ingest/known": return (200, try JSONSerialization.data(withJSONObject: ["known": []]))
+                // The image could not be moved this time. (A 413 or a 415 for
+                // the image itself is now an answer about its bytes, and is
+                // not asked again for an hour: HubMirrorDeliveryTests.)
+                case "api/ingest/assets": return (503, Data())
                 default: return (413, Data())
                 }
             }
@@ -353,6 +357,9 @@ final class HubMirrorTests: XCTestCase {
         let notes = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: note)) as? [String: [String: Any]])
         XCTAssertEqual(notes["big"]?["told"] as? Bool, false)
         XCTAssertTrue((notes["big"]?["reason"] as? String ?? "").contains("HTTP 413"))
+        // The same bytes are not offered again (29 Dec 2026); the agent
+        // makes the page fit, and the new page is the one that is taken.
+        _ = write("big.html", "<html><title>Big</title><body>made to fit</body></html>")
         _ = await mirror(FakeHub()).run(docs: true, turns: false)
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path), "taken: the note is gone")
     }
