@@ -25,6 +25,15 @@
 # /Applications means there is nothing there to ever confuse with the real
 # app or a Spotlight search for it.
 #
+# 3. The Mac's agent rules are a third thing, and they live in the home
+#    directory: the hook paths in ~/.claude/settings.json and
+#    ~/.codex/hooks.json, the skills, the `hq` commands in ~/.local/bin.
+#    Found live, 9 Dec (#820): the test app's launch reconcile pointed all of
+#    them at ITS rules store, inside the data dir that --reset deletes, and
+#    every agent on the Mac ran this checkout's rules. Facts 1 and 2 read as
+#    "isolated" and were not. A build on the test channel, or with its data
+#    dir overridden, now leaves them alone (AppIdentity.ownsAgentRules).
+#
 # Usage:
 #   scripts/bundle-test.sh              # build (or rebuild) the test app
 #   scripts/bundle-test.sh --reset      # clear ITS TCC grants and ITS data, then build
@@ -111,7 +120,8 @@ echo "Open it:   scripts/bundle-test.sh --open"
 echo "Fresh run: scripts/bundle-test.sh --reset --open"
 echo "Stop it:   pkill -f \"$APP_PATH/Contents/MacOS\""
 echo
-echo "Never touches the real Tranquility Base's permissions OR its data:"
-echo "different bundle id (separate Privacy & Security rows) and a"
-echo "different Application Support directory (separate queue database,"
-echo "sessions, secrets)."
+echo "Never touches the real Tranquility Base's permissions, its data, or"
+echo "this Mac's agent rules: a different bundle id (separate Privacy &"
+echo "Security rows), a different Application Support directory (separate"
+echo "queue database, sessions, secrets), and no reconcile of hooks, skills"
+echo "or hq commands into the home directory."
