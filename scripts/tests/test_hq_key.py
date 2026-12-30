@@ -36,15 +36,27 @@ loader.exec_module(hqopen)
 
 class Hub(BaseHTTPRequestHandler):
     seen = []
+    # Every request as (method, path, json body or None), and the answer to give.
+    asked = []
+    answer = (200, b'{"agents": []}')
 
-    def do_GET(self):
+    def reply(self, method):
         Hub.seen.append(self.headers.get("authorization", ""))
-        body = b'{"agents": []}'
-        self.send_response(200)
+        length = int(self.headers.get("content-length") or 0)
+        sent = self.rfile.read(length) if length else b""
+        Hub.asked.append((method, self.path, json.loads(sent) if sent else None))
+        status, body = Hub.answer
+        self.send_response(status)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_GET(self):
+        self.reply("GET")
+
+    def do_POST(self):
+        self.reply("POST")
 
     def log_message(self, *args):
         pass
@@ -74,10 +86,11 @@ class Home:
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
         self.env = {"HOME": str(self.root), "PATH": f"{fake}:{os.environ.get('PATH', '')}"}
 
-    def hq(self, extra=None):
+    def hq(self, extra=None, args=("ask", "1d", "1")):
         Hub.seen.clear()
+        Hub.asked.clear()
         env = dict(self.env, HQ_TIMEOUT="5", **(extra or {}))
-        return subprocess.run([str(HQ), "ask", "1d", "1"], env=env, capture_output=True, text=True, timeout=30)
+        return subprocess.run([str(HQ), *args], env=env, capture_output=True, text=True, timeout=30)
 
     def open_token(self, extra=None):
         env = dict(self.env, **(extra or {}))
@@ -153,6 +166,56 @@ class HubKeyTests(unittest.TestCase):
     def test_the_key_never_reaches_the_output(self):
         ran = self.home(secrets="keep-this-quiet").hq()
         self.assertNotIn("keep-this-quiet", ran.stdout + ran.stderr)
+
+
+class ShareCommandTests(HubKeyTests):
+    """`hq share`: an agent names its own page by session and slug (#811).
+
+    The hub's read API never hands out its own ids, so until 9 Dec 2026 an
+    agent asked to share a page could not say which page, and the owner set
+    every page's sharing by hand. The command sends exactly what the hub's
+    route reads, and a refusal from the hub is a failed command.
+    """
+
+    def setUp(self):
+        Hub.answer = (200, b'{"ok": true, "visibility": "link", "address": "https://hub.test/d/abc"}')
+        self.addCleanup(setattr, Hub, "answer", (200, b'{"agents": []}'))
+
+    def test_a_target_is_a_post_that_names_the_page_and_who_may_read_it(self):
+        ran = self.home(secrets="from-the-app").hq(args=("share", "sess-1", "weekly status", "acme.com"))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(Hub.asked, [("POST", "/api/share",
+                                      {"session": "sess-1", "slug": "weekly status", "to": "acme.com"})])
+        self.assertEqual(Hub.seen, ["Bearer from-the-app"])
+        self.assertIn("https://hub.test/d/abc", ran.stdout)
+
+    def test_no_target_only_reads_who_can_read_it(self):
+        ran = self.home(secrets="from-the-app").hq(args=("share", "sess-1", "weekly status"))
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(Hub.asked, [("GET", "/api/share?session=sess-1&slug=weekly%20status", None)])
+
+    def test_a_refusal_from_the_hub_is_a_failed_command_with_the_hubs_words(self):
+        Hub.answer = (422, b'{"error": "refused", "detail": "gmail.com is a public email provider"}')
+        ran = self.home(secrets="from-the-app").hq(args=("share", "sess-1", "page", "gmail.com"))
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("public email provider", ran.stdout)
+
+    def test_a_page_the_hub_does_not_have_is_a_failed_command(self):
+        Hub.answer = (404, b'{"error": "not_found", "detail": "No page of yours"}')
+        ran = self.home(secrets="from-the-app").hq(args=("share", "sess-1", "page", "link"))
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("No page of yours", ran.stdout)
+
+    def test_a_command_that_names_no_page_asks_the_hub_nothing(self):
+        ran = self.home(secrets="from-the-app").hq(args=("share", "sess-1"))
+        self.assertEqual(ran.returncode, 2)
+        self.assertIn("hq share <session> <slug>", ran.stderr)
+        self.assertEqual(Hub.asked, [])
+
+    def test_the_session_start_text_names_the_command_and_its_rule(self):
+        hook = (ROOT / "hooks/visual-output-hook.sh").read_text()
+        self.assertIn("hq share <session> <slug> link", hook)
+        self.assertIn("ONLY when the user asked for that in words", hook)
 
 
 if __name__ == "__main__":

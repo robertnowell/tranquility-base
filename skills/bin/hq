@@ -9,6 +9,8 @@
 #   hq find "pairing phrase"       search turns and pages
 #   hq turns <session>             one agent's own words, newest first
 #   hq page <session> <slug>       one page, as text
+#   hq share <session> <slug> [to] who can read one of your pages; with `to`
+#                                  (a company domain, link or private), change it
 #
 # The key is HQ_TOKEN when set, else the one the app holds. The address comes
 # from ~/.claude/hq.json, else the built-in default, and never from an argument.
@@ -67,5 +69,19 @@ case "${1:-ask}" in
          get "/api/turns?session=$(enc "$2")&limit=${3:-10}" ;;
   page)  [ $# -ge 3 ] || { echo "hq page <session> <slug>" >&2; exit 2; }
          get "/api/page?session=$(enc "$2")&slug=$(enc "$3")" ;;
-  *)     sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  # Who can read a page, named the way the agent that wrote it knows it
+  # (9 Dec 2026, #811). The answer's `address` is the /d/ link, the one a
+  # reader can open. A refusal from the hub is a failed command, with the
+  # hub's words: a share that did not happen must not read as one that did.
+  share) [ $# -ge 3 ] || { echo 'hq share <session> <slug> [<domain>|link|private]' >&2; exit 2; }
+         if [ $# -ge 4 ]; then
+           payload=$(python3 -c 'import json, sys
+print(json.dumps({"session": sys.argv[1], "slug": sys.argv[2], "to": sys.argv[3]}))' "$2" "$3" "$4")
+           curl -sS --fail-with-body --max-time "${HQ_TIMEOUT:-10}" -H "authorization: Bearer $token" \
+             -H "content-type: application/json" -X POST --data "$payload" "$base/api/share"
+         else
+           curl -sS --fail-with-body --max-time "${HQ_TIMEOUT:-10}" -H "authorization: Bearer $token" \
+             "$base/api/share?session=$(enc "$2")&slug=$(enc "$3")"
+         fi ;;
+  *)     sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
