@@ -6,6 +6,14 @@
     <description>Updates for Tranquility Base.</description>
     <language>en</language>
     <item>
+      <title>Version 0.3.1545</title>
+      <sparkle:version>1545</sparkle:version>
+      <sparkle:shortVersionString>0.3.1545</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Wed, 30 Dec 2026 02:09:41 +0000</pubDate>
+      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1545-d3232c2a3/TranquilityBase-0.3.1545.dmg" type="application/octet-stream" length="48577060" sparkle:edSignature="MlkYUXtpHP0SYYi2ZaqzT38IWfHEapnAmhseKoy6S8i3INET9gjC6TXi6E3HqadjHePLdxfnIfWXo+6CNNyaBQ==" />
+    </item>
+    <item>
       <title>Version 0.3.1544</title>
       <sparkle:version>1544</sparkle:version>
       <sparkle:shortVersionString>0.3.1544</sparkle:shortVersionString>
@@ -77,16 +85,8 @@
       <pubDate>Tue, 15 Dec 2026 16:03:40 +0000</pubDate>
       <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1536-601434040/TranquilityBase-0.3.1536.dmg" type="application/octet-stream" length="48900507" sparkle:edSignature="pD+ZOkyDdnCXS6fB0YY48eC6wa2KB7Njtp4nOJpKPYW26F0zHg9UKLqtHjPfkg7+Ya4jc1fx+0MoWyz71fprAw==" />
     </item>
-    <item>
-      <title>Version 0.3.1535</title>
-      <sparkle:version>1535</sparkle:version>
-      <sparkle:shortVersionString>0.3.1535</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <pubDate>Fri, 11 Dec 2026 17:17:57 +0000</pubDate>
-      <enclosure url="https://github.com/robertnowell/tranquility-base/releases/download/v0.3.1535-9077cf964/TranquilityBase-0.3.1535.dmg" type="application/octet-stream" length="47902700" sparkle:edSignature="6Vhy+ByF8LTXy7EdWl6/gPHP58iwKBYfiMDEZ+nWYL6Pj1+cx47ora+nlHoZp8llkRHJ1n4MFwArIbCjzOhDBA==" />
-    </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: m8kogE8pbZGg/ZZlOtVWOo1ApZRrsD8a8kCpuJLE9UzVXt72OrmeGpSjUJwog0Quo4Lneav3XN40lTD3MK6sAQ==
+edSignature: VOJfALSAriE29gVoqN6qM0NBw3cvIE0Xc+1XTAHvgpZAJZ3PNk17PPkW2j4xFN12JreBykuY7sVHX9yioFbQBQ==
 length: 6457
 -->
